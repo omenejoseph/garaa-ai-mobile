@@ -1,0 +1,121 @@
+collection:
+  get:
+    tags: [Audio Messages]
+    summary: List audio messages
+    operationId: listAudioMessages
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Audio message list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AudioMessageCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Audio Messages]
+    summary: Upload audio message
+    operationId: uploadAudioMessage
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateAudioMessageRequest'
+    responses:
+      '202':
+        description: Audio message accepted for processing
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AudioMessageResponse'
+      '402':
+        $ref: '../household-ai-v1.yaml#/components/responses/InsufficientCreditsError'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  get:
+    tags: [Audio Messages]
+    summary: Show audio message
+    operationId: showAudioMessage
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AudioMessageId'
+    responses:
+      '200':
+        description: Audio message details
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AudioMessageResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+automation-preview:
+  post:
+    tags: [Audio Messages]
+    summary: Preview audio automation suggestions
+    operationId: previewAudioAutomation
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AudioMessageId'
+    responses:
+      '200':
+        description: Automation suggestions
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/AudioAutomationPreview'
+      '402':
+        $ref: '../household-ai-v1.yaml#/components/responses/InsufficientCreditsError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Audio extraction not completed
+
+automation-apply:
+  post:
+    tags: [Audio Messages]
+    summary: Apply audio automation suggestions
+    operationId: applyAudioAutomation
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AudioMessageId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/AudioApplyAutomationRequest'
+    responses:
+      '201':
+        description: Automation applied
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/AudioAutomationApplyResult'
+      '402':
+        $ref: '../household-ai-v1.yaml#/components/responses/InsufficientCreditsError'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Audio extraction not completed
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'

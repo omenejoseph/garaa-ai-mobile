@@ -1,0 +1,192 @@
+collection:
+  get:
+    tags: [Linkups]
+    summary: List linkups
+    operationId: listLinkups
+    description: |
+      Lists all linkups for the current household (as creator or recipient).
+      Supports filtering by status.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: query
+        name: status
+        description: Filter by linkup status
+        schema:
+          type: string
+          enum: [proposed, date_selected, confirmed, cancelled]
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Linkup list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/LinkupCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Linkups]
+    summary: Create linkup
+    operationId: createLinkup
+    description: |
+      Creates a new linkup with proposed dates and sends it to a connected household.
+      The connection must be accepted. Notifies all members of the recipient household.
+      Requires writer access (owner or partner).
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateLinkupRequest'
+    responses:
+      '201':
+        description: Linkup created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/LinkupResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Connection is not accepted or does not belong to household
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  get:
+    tags: [Linkups]
+    summary: Show linkup
+    operationId: showLinkup
+    description: |
+      Returns a linkup with proposed dates, appointment (if confirmed), and meal plans.
+      Accessible by both the creator and recipient households.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/LinkupId'
+    responses:
+      '200':
+        description: Linkup details
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/LinkupResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+select-dates:
+  post:
+    tags: [Linkups]
+    summary: Select preferred dates
+    operationId: selectLinkupDates
+    description: |
+      The recipient household selects their preferred dates from the proposed options.
+      Only available when linkup status is `proposed`. Updates status to `date_selected`.
+      Notifies the creator household. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/LinkupId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/SelectLinkupDatesRequest'
+    responses:
+      '200':
+        description: Dates selected
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/LinkupResponse'
+      '403':
+        description: Only the recipient household can select dates
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Linkup is not in proposed status
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+confirm:
+  post:
+    tags: [Linkups]
+    summary: Confirm linkup
+    operationId: confirmLinkup
+    description: |
+      The creator household confirms the linkup by choosing one of the recipient-selected dates.
+      Creates a shared appointment on both household calendars via the existing appointment sharing mechanism.
+      Only available when status is `date_selected`. Updates status to `confirmed`.
+      Notifies the recipient household. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/LinkupId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/ConfirmLinkupRequest'
+    responses:
+      '200':
+        description: Linkup confirmed and appointment created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/LinkupResponse'
+      '403':
+        description: Only the creator household can confirm
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Linkup is not in date_selected status, or confirmed date was not selected by recipient
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+cancel:
+  post:
+    tags: [Linkups]
+    summary: Cancel linkup
+    operationId: cancelLinkup
+    description: |
+      Cancels a linkup. Can be done by either the creator or recipient household.
+      Notifies the other household. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/LinkupId'
+    responses:
+      '204':
+        description: Linkup cancelled
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Linkup is already cancelled
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+

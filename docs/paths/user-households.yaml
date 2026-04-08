@@ -1,0 +1,47 @@
+collection:
+  get:
+    tags: [User Households]
+    summary: List user's households
+    operationId: listUserHouseholds
+    description: Returns all households the authenticated user belongs to, with their role and relationship in each.
+    responses:
+      '200':
+        description: Household list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/UserHouseholdCollectionResponse'
+      '401':
+        $ref: '../household-ai-v1.yaml#/components/responses/UnauthorizedError'
+
+default-household:
+  patch:
+    tags: [User Households]
+    summary: Set default household
+    operationId: setDefaultHousehold
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/SetDefaultHouseholdRequest'
+    responses:
+      '200':
+        description: Default household updated
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [default_household_id]
+                  properties:
+                    default_household_id:
+                      type: string
+                      format: uuid
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'

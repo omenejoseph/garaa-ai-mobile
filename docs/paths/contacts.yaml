@@ -1,0 +1,107 @@
+collection:
+  get:
+    tags: [Contacts]
+    summary: List contacts
+    operationId: listContacts
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: query
+        name: search
+        description: Filter contacts by name (partial match)
+        schema:
+          type: string
+      - in: query
+        name: keep_in_touch_only
+        description: Only return contacts with a keep-in-touch frequency set
+        schema:
+          type: boolean
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Contact list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ContactCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Contacts]
+    summary: Create contact
+    operationId: createContact
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateContactRequest'
+    responses:
+      '201':
+        description: Contact created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ContactResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  get:
+    tags: [Contacts]
+    summary: Show contact
+    operationId: showContact
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ContactId'
+    responses:
+      '200':
+        description: Contact details
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ContactResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  put:
+    tags: [Contacts]
+    summary: Update contact
+    operationId: updateContact
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ContactId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateContactRequest'
+    responses:
+      '200':
+        description: Contact updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ContactResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+  delete:
+    tags: [Contacts]
+    summary: Delete contact
+    operationId: deleteContact
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ContactId'
+    responses:
+      '204':
+        description: Contact deleted
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

@@ -1,0 +1,132 @@
+collection:
+  get:
+    tags: [Calendar Subscriptions]
+    summary: List calendar subscriptions
+    operationId: listCalendarSubscriptions
+    description: Lists non-holiday calendar subscriptions for the household.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    responses:
+      '200':
+        description: Calendar subscription list
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/CalendarSubscription'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Calendar Subscriptions]
+    summary: Create calendar subscription
+    operationId: createCalendarSubscription
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateCalendarSubscriptionRequest'
+    responses:
+      '201':
+        description: Subscription created. Initial sync job dispatched.
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/CalendarSubscriptionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  get:
+    tags: [Calendar Subscriptions]
+    summary: Show calendar subscription
+    operationId: showCalendarSubscription
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/CalendarSubscriptionId'
+    responses:
+      '200':
+        description: Subscription details
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/CalendarSubscriptionResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  patch:
+    tags: [Calendar Subscriptions]
+    summary: Update calendar subscription
+    operationId: updateCalendarSubscription
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/CalendarSubscriptionId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateCalendarSubscriptionRequest'
+    responses:
+      '200':
+        description: Subscription updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/CalendarSubscriptionResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+  delete:
+    tags: [Calendar Subscriptions]
+    summary: Delete calendar subscription
+    operationId: deleteCalendarSubscription
+    description: Deletes the subscription and its imported appointments. Pass `?keep_appointments=1` to preserve imported appointments.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/CalendarSubscriptionId'
+      - in: query
+        name: keep_appointments
+        schema:
+          type: boolean
+          default: false
+        description: If true, preserves imported appointments after deleting the subscription.
+    responses:
+      '204':
+        description: Subscription deleted
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+sync:
+  post:
+    tags: [Calendar Subscriptions]
+    summary: Trigger manual sync
+    operationId: syncCalendarSubscription
+    description: Dispatches an async sync job for this subscription.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/CalendarSubscriptionId'
+    responses:
+      '200':
+        description: Sync job dispatched
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data:
+                  type: object
+                  properties:
+                    message:
+                      type: string
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

@@ -1,0 +1,21 @@
+index:
+  get:
+    tags: [Dashboard]
+    summary: Daily dashboard with counts and prioritized timeline
+    operationId: getDashboard
+    description: |
+      Returns aggregate counts (appointments, tasks, overdue, shopping items)
+      and a prioritized timeline combining appointments and tasks for the current day.
+      Appointments appear first, followed by overdue tasks then today's tasks, each
+      grouped by priority (high, medium, low).
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    responses:
+      '200':
+        description: Dashboard data
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/DashboardResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'

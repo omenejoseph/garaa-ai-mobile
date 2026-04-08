@@ -1,0 +1,68 @@
+collection:
+  get:
+    tags: [Shops]
+    summary: List shops (autocomplete)
+    operationId: listShops
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: query
+        name: q
+        description: Search query for autocomplete (case-insensitive)
+        schema:
+          type: string
+    responses:
+      '200':
+        description: Shops list
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/Shop'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Shops]
+    summary: Create shop
+    operationId: createShop
+    description: Creates a shop or returns existing one if name already exists for this household (deduplication).
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateShopRequest'
+    responses:
+      '201':
+        description: Shop created (or existing returned)
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ShopResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  delete:
+    tags: [Shops]
+    summary: Delete shop
+    operationId: deleteShop
+    description: Deletes a shop. Shopping items linked to this shop will have their shop_id set to null.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ShopId'
+    responses:
+      '204':
+        description: Shop deleted
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

@@ -1,0 +1,53 @@
+collection:
+  get:
+    tags: [Cross-Household]
+    summary: List tasks across all user's households
+    operationId: listUserTasks
+    description: |
+      Returns tasks from all households the user belongs to. Supports the same
+      filters as the household-scoped /tasks endpoint. Each task includes the
+      household_name for identification.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum: [pending, in_progress, completed]
+      - in: query
+        name: priority
+        schema:
+          type: string
+          enum: [low, medium, high]
+      - in: query
+        name: due_from
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: due_to
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: mine
+        schema:
+          type: string
+          enum: ['true']
+        description: Only return tasks assigned to the user's memberships across all households
+      - in: query
+        name: due
+        schema:
+          type: string
+          enum: [today]
+        description: Return overdue and due-today tasks
+    responses:
+      '200':
+        description: Cross-household task list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/CrossHouseholdTaskCollectionResponse'
+      '401':
+        $ref: '../household-ai-v1.yaml#/components/responses/UnauthorizedError'

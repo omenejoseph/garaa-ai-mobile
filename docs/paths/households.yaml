@@ -1,0 +1,85 @@
+collection:
+  post:
+    tags: [Households]
+    summary: Create household
+    operationId: createHousehold
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateHouseholdRequest'
+    responses:
+      '201':
+        description: Household created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  get:
+    tags: [Households]
+    summary: Show household
+    operationId: showHousehold
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    responses:
+      '200':
+        description: Household details
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  patch:
+    tags: [Households]
+    summary: Update household name
+    operationId: updateHousehold
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateHouseholdRequest'
+    responses:
+      '200':
+        description: Household updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+request-delete:
+  post:
+    tags: [Households]
+    summary: Request household deletion
+    operationId: requestDeleteHousehold
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    responses:
+      '202':
+        description: Deletion request accepted
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/DataRequest'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'

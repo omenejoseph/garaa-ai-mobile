@@ -1,0 +1,160 @@
+collection:
+  get:
+    tags: [Meal Plans]
+    summary: List meal plans
+    operationId: listMealPlans
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: query
+        name: from
+        description: Filter plans starting on or after this date
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: to
+        description: Filter plans starting on or before this date
+        schema:
+          type: string
+          format: date
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Meal plans list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/MealPlanCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Meal Plans]
+    summary: Create meal plan
+    operationId: createMealPlan
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateMealPlanRequest'
+    responses:
+      '201':
+        description: Meal plan created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/MealPlanResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  get:
+    tags: [Meal Plans]
+    summary: Show meal plan
+    operationId: showMealPlan
+    description: Returns meal plan with nested meals (each meal includes its linked shopping items).
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/MealPlanId'
+    responses:
+      '200':
+        description: Meal plan details
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/MealPlanResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  put:
+    tags: [Meal Plans]
+    summary: Update meal plan
+    operationId: updateMealPlan
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/MealPlanId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateMealPlanRequest'
+    responses:
+      '200':
+        description: Meal plan updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/MealPlanResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+  delete:
+    tags: [Meal Plans]
+    summary: Delete meal plan
+    operationId: deleteMealPlan
+    description: Deletes meal plan and cascades to meals. Shopping items linked to those meals get meal_id set to null.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/MealPlanId'
+    responses:
+      '204':
+        description: Meal plan deleted
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+meals:
+  post:
+    tags: [Meal Plans]
+    summary: Add meals to plan
+    operationId: addMeals
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/MealPlanId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/AddMealsRequest'
+    responses:
+      '201':
+        description: Meals added
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/Meal'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+meal-item:
+  delete:
+    tags: [Meal Plans]
+    summary: Remove meal from plan
+    operationId: removeMeal
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/MealPlanId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/MealId'
+    responses:
+      '204':
+        description: Meal removed
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

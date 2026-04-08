@@ -1,0 +1,70 @@
+collection:
+  get:
+    tags: [Invitations]
+    summary: List pending invitations for authenticated user
+    operationId: listUserInvitations
+    description: Returns pending, non-expired invitations matching the user's email or phone number.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Invitation list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdInvitationCollectionResponse'
+      '401':
+        $ref: '../household-ai-v1.yaml#/components/responses/UnauthorizedError'
+
+accept:
+  post:
+    tags: [Invitations]
+    summary: Accept an invitation
+    operationId: acceptInvitation
+    description: Accepts the invitation, creating a household membership. Sets as default household if user has none.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/InvitationId'
+    responses:
+      '201':
+        description: Membership created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/MemberResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Invitation already processed or expired
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+
+reject:
+  post:
+    tags: [Invitations]
+    summary: Reject an invitation
+    operationId: rejectInvitation
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/InvitationId'
+    requestBody:
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/RejectInvitationRequest'
+    responses:
+      '200':
+        description: Invitation rejected
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdInvitationResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Invitation already processed
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'

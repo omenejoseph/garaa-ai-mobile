@@ -1,0 +1,83 @@
+user-summaries:
+  get:
+    tags: [Summary]
+    summary: List user's summaries across all households
+    operationId: listUserSummaries
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+      - in: query
+        name: type
+        schema:
+          $ref: '../household-ai-v1.yaml#/components/schemas/SummaryType'
+        description: Filter by summary type
+    responses:
+      '200':
+        description: Paginated summary list
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data, meta]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/Summary'
+                meta:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/PaginationMeta'
+
+household-summaries:
+  get:
+    tags: [Summary]
+    summary: List summaries for current household
+    operationId: listHouseholdSummaries
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+      - in: query
+        name: type
+        schema:
+          $ref: '../household-ai-v1.yaml#/components/schemas/SummaryType'
+        description: Filter by summary type
+    responses:
+      '200':
+        description: Paginated summary list
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data, meta]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/Summary'
+                meta:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/PaginationMeta'
+
+household-summary-show:
+  get:
+    tags: [Summary]
+    summary: Show a single summary
+    operationId: showSummary
+    parameters:
+      - in: path
+        name: summaryId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '200':
+        description: Summary details
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/Summary'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

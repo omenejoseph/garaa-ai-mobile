@@ -1,0 +1,182 @@
+search:
+  get:
+    tags: [Connections]
+    summary: Search households by username
+    operationId: searchHouseholds
+    description: |
+      Search for households by username for connection purposes.
+      Returns partial matches. Requires authentication but no household context.
+    parameters:
+      - in: query
+        name: username
+        required: true
+        schema:
+          type: string
+        description: Username to search for (partial match)
+    responses:
+      '200':
+        description: Matching households
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdSearchResponse'
+
+collection:
+  get:
+    tags: [Connections]
+    summary: List accepted connections
+    operationId: listConnections
+    description: |
+      Lists all accepted connections for the household. Supports filtering
+      by name or username via the `search` query parameter.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Filter connections by household name or username
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Connection list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdConnectionCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Connections]
+    summary: Send connection request
+    operationId: sendConnectionRequest
+    description: |
+      Sends a connection request to another household by username.
+      Requires writer access (owner or partner). Notifies all members of
+      the receiving household. An optional message can be included.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/SendConnectionRequest'
+    responses:
+      '201':
+        description: Connection request sent
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdConnectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Connection already exists or is pending, or attempting to connect to self
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+pending-requests:
+  get:
+    tags: [Connections]
+    summary: List pending incoming connection requests
+    operationId: listPendingConnectionRequests
+    description: |
+      Lists all pending connection requests sent TO this household.
+      Does not include requests sent BY this household.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Pending connection requests
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdConnectionCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+
+accept:
+  post:
+    tags: [Connections]
+    summary: Accept connection request
+    operationId: acceptConnectionRequest
+    description: |
+      Accepts a pending connection request. The request must have been sent TO this household.
+      Requires writer access. Notifies all members of the requesting household.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ConnectionId'
+    responses:
+      '200':
+        description: Connection accepted
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdConnectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Connection request is no longer pending
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+
+reject:
+  post:
+    tags: [Connections]
+    summary: Reject connection request
+    operationId: rejectConnectionRequest
+    description: |
+      Rejects a pending connection request. The request must have been sent TO this household.
+      Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ConnectionId'
+    responses:
+      '200':
+        description: Connection rejected
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdConnectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Connection request is no longer pending
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+
+item:
+  delete:
+    tags: [Connections]
+    summary: Remove connection
+    operationId: removeConnection
+    description: |
+      Removes an existing connection between households. Can be initiated by
+      either connected household. Requires writer access. Cascade-deletes
+      any appointment shares associated with this connection.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ConnectionId'
+    responses:
+      '204':
+        description: Connection removed
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

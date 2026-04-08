@@ -1,0 +1,12 @@
+<svg width="380" height="84" viewBox="0 0 380 84" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="6" width="68" height="68" rx="16" fill="#0C0F1A"/>
+  <polygon points="34,22 10,44 10,70 34,70" fill="#F5C842"/>
+  <polygon points="34,22 58,44 58,70 34,70" fill="#E8A820"/>
+  <line x1="34" y1="22" x2="34" y2="70" stroke="#0C0F1A" stroke-width="2"/>
+  <rect x="27" y="52" width="14" height="18" rx="3" fill="#0C0F1A"/>
+  <ellipse cx="55" cy="16" rx="2" ry="7.5" fill="#3DD8C2"/>
+  <ellipse cx="55" cy="16" rx="7.5" ry="2" fill="#3DD8C2"/>
+  <circle cx="55" cy="16" r="2.8" fill="#3DD8C2"/>
+  <text x="84" y="50" font-family="'Plus Jakarta Sans','DM Sans',Arial,sans-serif" font-size="38" font-weight="800" letter-spacing="-1.5" fill="#0C0F1A">garaa<tspan fill="#F5C842">.ai</tspan></text>
+  <text x="86" y="68" font-family="'DM Sans',Arial,sans-serif" font-size="11" font-weight="400" letter-spacing="2.2" fill="#8E95B0">HOUSEHOLD INTELLIGENCE</text>
+</svg>

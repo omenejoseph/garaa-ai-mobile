@@ -33,6 +33,11 @@ yarn-error.*
 # local env files
 .env*.local
 
+# Firebase — native SDK config (local: download from Firebase console)
+# EAS Build: use file env vars GOOGLE_SERVICE_INFO_PLIST + GOOGLE_SERVICES_JSON — see scripts/eas-copy-firebase-config.sh
+credentials/firebase/GoogleService-Info.plist
+credentials/firebase/google-services.json
+
 # typescript
 *.tsbuildinfo
 

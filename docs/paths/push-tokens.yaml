@@ -1,0 +1,45 @@
+collection:
+  post:
+    tags: [Push Tokens]
+    summary: Register a push token
+    operationId: storePushToken
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/RegisterPushTokenRequest'
+    responses:
+      '201':
+        description: Push token registered
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: string
+                  example: Push token registered.
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+  delete:
+    tags: [Push Tokens]
+    summary: Unregister a push token
+    operationId: destroyPushToken
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [token]
+            properties:
+              token:
+                type: string
+                example: ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]
+    responses:
+      '204':
+        description: Push token removed
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'

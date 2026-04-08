@@ -1,0 +1,115 @@
+shopping-items:
+  get:
+    tags: [Meals]
+    summary: List shopping items linked to meal
+    operationId: mealShoppingItems
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/MealId'
+    responses:
+      '200':
+        description: Linked shopping items
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/ShoppingItem'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+attach-shopping-items:
+  post:
+    tags: [Meals]
+    summary: Attach shopping items to meal
+    operationId: attachShoppingItemsToMeal
+    description: Links existing shopping items to this meal by setting their meal_id. Items from other households are silently ignored.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/MealId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [shopping_item_ids]
+            properties:
+              shopping_item_ids:
+                type: array
+                minItems: 1
+                items:
+                  type: string
+                  format: uuid
+    responses:
+      '200':
+        description: Items attached
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [attached]
+                  properties:
+                    attached:
+                      type: integer
+                      description: Number of items attached
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+detach-shopping-items:
+  post:
+    tags: [Meals]
+    summary: Detach shopping items from meal
+    operationId: detachShoppingItemsFromMeal
+    description: Unlinks shopping items from this meal by setting their meal_id to null. Only items currently linked to this meal are affected.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/MealId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [shopping_item_ids]
+            properties:
+              shopping_item_ids:
+                type: array
+                minItems: 1
+                items:
+                  type: string
+                  format: uuid
+    responses:
+      '200':
+        description: Items detached
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [detached]
+                  properties:
+                    detached:
+                      type: integer
+                      description: Number of items detached
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'

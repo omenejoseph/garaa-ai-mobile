@@ -1,16 +1,19 @@
-import { Href, Link } from 'expo-router';
+import { Href, Link, type LinkProps } from 'expo-router';
 import { openBrowserAsync, WebBrowserPresentationStyle } from 'expo-web-browser';
-import { type ComponentProps } from 'react';
+import { type ComponentType } from 'react';
+import type { GestureResponderEvent } from 'react-native';
 
-type Props = Omit<ComponentProps<typeof Link>, 'href'> & { href: Href & string };
+type Props = Omit<LinkProps, 'href'> & { href: Href & string };
+
+const RouterLink = Link as unknown as ComponentType<Props>;
 
 export function ExternalLink({ href, ...rest }: Props) {
   return (
-    <Link
+    <RouterLink
       target="_blank"
       {...rest}
       href={href}
-      onPress={async (event) => {
+      onPress={async (event: GestureResponderEvent) => {
         if (process.env.EXPO_OS !== 'web') {
           // Prevent the default behavior of linking to the default browser on native.
           event.preventDefault();
@@ -23,3 +26,4 @@ export function ExternalLink({ href, ...rest }: Props) {
     />
   );
 }
+

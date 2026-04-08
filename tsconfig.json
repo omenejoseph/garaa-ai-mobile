@@ -3,9 +3,11 @@
   "compilerOptions": {
     "strict": true,
     "paths": {
-      "@/*": [
-        "./*"
-      ]
+      "@/*": ["./*"],
+      "expo-router/src/*": ["./node_modules/expo-router/build/*"],
+      "expo/src/*": ["./node_modules/expo/build/*"],
+      "expo-image/src/*": ["./node_modules/expo-image/build/*"],
+      "expo-contacts/src/*": ["./node_modules/expo-contacts/build/*"]
     }
   },
   "include": [

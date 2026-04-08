@@ -1,0 +1,24 @@
+upload-url:
+  post:
+    tags: [Storage]
+    summary: Create pre-signed upload URL
+    operationId: createUploadUrl
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UploadUrlRequest'
+    responses:
+      '200':
+        description: Upload URL created
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/UploadUrlResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'

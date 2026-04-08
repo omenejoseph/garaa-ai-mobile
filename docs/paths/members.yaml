@@ -1,0 +1,246 @@
+collection:
+  get:
+    tags: [Members]
+    summary: List household members
+    operationId: listMembers
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    responses:
+      '200':
+        description: Member list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/MemberCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Members]
+    summary: Invite member to household
+    operationId: inviteMember
+    description: |
+      Creates a household invitation (not an immediate membership). The invited person
+      must accept the invitation to become a member. Supports email or phone (SMS) delivery.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/AddMemberRequest'
+    responses:
+      '201':
+        description: Invitation created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdInvitationResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: User is already a member of this household
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+generateInviteLink:
+  post:
+    tags: [Members]
+    summary: Generate a shareable invite link
+    operationId: generateInviteLink
+    description: |
+      Creates a link-based invitation and returns the shareable URL. The frontend can use
+      the device's native share sheet to send the link via WhatsApp, iMessage, etc.
+
+      No email or phone is required — the invitee provides their own contact info when
+      they accept the invitation via the link.
+
+      Only the household owner can generate invite links.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/GenerateInviteLinkRequest'
+    responses:
+      '201':
+        description: Invite link generated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/GenerateInviteLinkResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+invitations:
+  get:
+    tags: [Members]
+    summary: List pending household invitations
+    operationId: listHouseholdInvitations
+    description: |
+      Lists all pending (unreplied) invitations for a household. Only the household owner
+      can view this list. Returns paginated results sorted by most recent first.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Pending invitations list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdInvitationCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+
+invitationItem:
+  patch:
+    tags: [Members]
+    summary: Update a household invitation
+    operationId: updateInvitation
+    description: |
+      Updates a pending household invitation. Only the household owner can update invitations.
+      Only pending invitations can be updated. Supports partial updates.
+      If both email and phone are provided, the invitation will be sent to both channels on resend.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/InvitationId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateInvitationRequest'
+    responses:
+      '200':
+        description: Invitation updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdInvitationResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Invitation is not in a pending state
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+  delete:
+    tags: [Members]
+    summary: Delete a household invitation
+    operationId: deleteInvitation
+    description: |
+      Deletes a pending household invitation. Only the household owner can delete invitations.
+      Only pending invitations can be deleted.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/InvitationId'
+    responses:
+      '204':
+        description: Invitation deleted
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Invitation is not in a pending state
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+
+regenerateInviteLink:
+  post:
+    tags: [Members]
+    summary: Regenerate an invite link
+    operationId: regenerateInviteLink
+    description: |
+      Regenerates the shareable URL for a link-based invitation. The old shortened link is
+      deleted and a new token and link are generated with a fresh 7-day expiry.
+
+      Only works for pending, link-based invitations. Only the household owner can regenerate.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/InvitationId'
+    responses:
+      '200':
+        description: Invite link regenerated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/GenerateInviteLinkResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Invitation is not pending or not a link-based invitation
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+
+resendInvitation:
+  post:
+    tags: [Members]
+    summary: Resend household invitation
+    operationId: resendInvitation
+    description: |
+      Resends a pending household invitation. Generates a new token, resets the expiry
+      to 7 days, and re-delivers the invitation via the original channel (email or SMS).
+      Only the household owner can resend invitations. Only pending invitations can be resent.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/InvitationId'
+    responses:
+      '200':
+        description: Invitation resent
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdInvitationResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Invitation is not in a pending state
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+
+item:
+  delete:
+    tags: [Members]
+    summary: Remove member from household
+    operationId: removeMember
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - in: path
+        name: memberId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '204':
+        description: Member removed
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

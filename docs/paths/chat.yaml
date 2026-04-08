@@ -1,0 +1,121 @@
+send:
+  post:
+    tags: [Chat]
+    summary: Send chat message
+    operationId: sendChatMessage
+    description: |
+      Send a text, voice, or image message to the AI household assistant. For voice messages,
+      upload audio to R2 first via /storage/upload-url, then pass the storage path here.
+      The server transcribes the audio and uses it as the prompt. For image messages,
+      upload the image to R2 first, then pass the storage path via image_storage_path.
+      The AI will analyze the image using vision capabilities. Response is streamed via
+      Server-Sent Events. When audio is sent, the text_start event includes audio_url
+      (presigned playback URL) and transcription.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/SendChatRequest'
+    responses:
+      '200':
+        description: |
+          SSE stream of assistant response. Each line is `data: {JSON}\n\n`.
+          Event types in order:
+          - `text_start` — `{type, conversation_id, message_id, audio_url?, transcription?}`
+          - `text_delta` — `{type, content}` (streamed text chunks)
+          - `text_end` — `{type}`
+          - `metadata` — `{type, recommendations?, clarifications?}` (optional, only if AI suggests actions)
+          - `data: [DONE]` — stream complete
+
+          The `metadata` event uses the same Recommendation and Clarification schemas
+          described in ChatMessageMetadata. See the Recommendation schema for the full
+          list of supported actions (create, update, complete, delete).
+        content:
+          text/event-stream:
+            schema:
+              type: string
+      '402':
+        $ref: '../household-ai-v1.yaml#/components/responses/InsufficientCreditsError'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+conversations:
+  get:
+    tags: [Chat]
+    summary: List conversations
+    operationId: listConversations
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Conversation list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ConversationCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+
+conversation-show:
+  get:
+    tags: [Chat]
+    summary: Show conversation with messages
+    operationId: showConversation
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: path
+        name: conversationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '200':
+        description: Conversation with messages
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ConversationResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+accept-recommendations:
+  post:
+    tags: [Chat]
+    summary: Accept chat recommendations
+    operationId: acceptRecommendations
+    description: |
+      Accept specific AI-suggested recommendations by their indices. Recommendations can
+      create, update, complete, or delete tasks, appointments, shopping items, and meal plans.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: path
+        name: messageId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/AcceptRecommendationsRequest'
+    responses:
+      '201':
+        description: Recommendations accepted and applied
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AcceptRecommendationsResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'

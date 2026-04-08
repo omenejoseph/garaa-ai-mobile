@@ -1,0 +1,121 @@
+collection:
+  get:
+    tags: [Shopping Items]
+    summary: List shopping items
+    operationId: listShoppingItems
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum: [pending, bought, unavailable]
+      - in: query
+        name: category
+        schema:
+          type: string
+          enum: [grocery, bathroom_essential, household_item, wish_list, other]
+      - in: query
+        name: shop_id
+        description: Filter by shop UUID
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: include_bought
+        description: "By default, items marked as bought more than 24 hours ago are excluded. Set to `true` to include all bought items."
+        schema:
+          type: string
+          enum: ['true']
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Shopping items list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ShoppingItemCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Shopping Items]
+    summary: Create shopping item
+    operationId: createShoppingItem
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateShoppingItemRequest'
+    responses:
+      '201':
+        description: Shopping item created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ShoppingItemResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  get:
+    tags: [Shopping Items]
+    summary: Show shopping item
+    operationId: showShoppingItem
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ShoppingItemId'
+    responses:
+      '200':
+        description: Shopping item details
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ShoppingItemResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  put:
+    tags: [Shopping Items]
+    summary: Update shopping item
+    operationId: updateShoppingItem
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ShoppingItemId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateShoppingItemRequest'
+    responses:
+      '200':
+        description: Shopping item updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ShoppingItemResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Bought items cannot transition to another status
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+  delete:
+    tags: [Shopping Items]
+    summary: Delete shopping item
+    operationId: deleteShoppingItem
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ShoppingItemId'
+    responses:
+      '204':
+        description: Shopping item deleted
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

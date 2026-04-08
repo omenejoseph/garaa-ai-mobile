@@ -1,0 +1,113 @@
+collection:
+  get:
+    tags: [Support Tickets]
+    summary: List user's support tickets
+    operationId: listSupportTickets
+    parameters:
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum: [open, awaiting_reply, resolved, closed]
+        description: Filter by ticket status
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Paginated list of support tickets
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data, meta]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/SupportTicket'
+                meta:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/PaginationMeta'
+      '401':
+        $ref: '../household-ai-v1.yaml#/components/responses/UnauthorizedError'
+  post:
+    tags: [Support Tickets]
+    summary: Create a support ticket
+    operationId: createSupportTicket
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateSupportTicketRequest'
+    responses:
+      '201':
+        description: Ticket created
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/SupportTicket'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  get:
+    tags: [Support Tickets]
+    summary: View a support ticket with messages
+    operationId: showSupportTicket
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/SupportTicketId'
+    responses:
+      '200':
+        description: Ticket details with messages
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/SupportTicket'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+messages:
+  post:
+    tags: [Support Tickets]
+    summary: Send a message on a support ticket
+    operationId: sendTicketMessage
+    description: |
+      Sends a message on an existing support ticket. As a side effect, a lightweight
+      signal is pushed to Firebase Realtime Database at `support_chats/{ticketId}/last_message`
+      so the other party can display the message in real time without polling.
+      The sender's typing indicator is also cleared automatically.
+
+      RTDB security rules must allow authenticated ticket participants to read the ticket node
+      and to write only their own `presence/{uid}` and `typing/{uid}` leaves (e.g.
+      `.write` on those paths when `auth.uid == $uid`). `last_message` should be server-only.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/SupportTicketId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/SendTicketMessageRequest'
+    responses:
+      '201':
+        description: Message sent
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/SupportTicketMessage'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'

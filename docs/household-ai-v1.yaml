@@ -1,0 +1,3895 @@
+openapi: 3.1.0
+info:
+  title: Household AI API
+  version: 1.0.0-mvp
+  description: |
+    MVP backend API for household/family organization, including tasks, appointments,
+    shopping items, shops, meal plans, document-driven automation hooks, audio messages, and AI chat.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Auth
+  - name: User Settings
+  - name: Storage
+  - name: Households
+  - name: Connections
+  - name: Members
+  - name: Tasks
+  - name: Appointments
+  - name: Shopping Items
+  - name: Shops
+  - name: Meal Plans
+  - name: Documents
+  - name: Audio Messages
+  - name: Chat
+  - name: Summary
+  - name: Dashboard
+  - name: User Households
+  - name: Invitations
+  - name: Push Tokens
+  - name: Contacts
+  - name: Linkups
+  - name: Cross-Household
+  - name: Calendar Subscriptions
+  - name: Calendar Export
+  - name: Holidays
+  - name: Subscriptions
+  - name: Support Tickets
+
+paths:
+  # Auth
+  /auth/register:
+    $ref: 'paths/auth.yaml#/register'
+  /auth/login:
+    $ref: 'paths/auth.yaml#/login'
+  /auth/firebase-token:
+    $ref: 'paths/auth.yaml#/firebase-token'
+  /auth/email/resend:
+    $ref: 'paths/auth.yaml#/email-resend'
+  /auth/social:
+    $ref: 'paths/auth.yaml#/social'
+  /auth/forgot-password:
+    $ref: 'paths/auth.yaml#/forgot-password'
+  /auth/reset-password:
+    $ref: 'paths/auth.yaml#/reset-password'
+
+  # User Settings
+  /user/profile:
+    $ref: 'paths/user-settings.yaml#/profile'
+  /user/onboarding:
+    $ref: 'paths/user-settings.yaml#/onboarding'
+  /user/ai-credits:
+    $ref: 'paths/user-settings.yaml#/ai-credits'
+  /user/notification-preferences:
+    $ref: 'paths/user-settings.yaml#/notification-preferences'
+  /user/notifications:
+    $ref: 'paths/user-settings.yaml#/notifications'
+  /user/notifications/stats:
+    $ref: 'paths/user-settings.yaml#/notification-stats'
+  /user/notifications/read-all:
+    $ref: 'paths/user-settings.yaml#/notification-read-all'
+  /user/notifications/{notificationId}:
+    $ref: 'paths/user-settings.yaml#/notification-delete'
+  /user/notifications/{notificationId}/read:
+    $ref: 'paths/user-settings.yaml#/notification-read'
+  /user/requests/export-data:
+    $ref: 'paths/user-settings.yaml#/request-export-data'
+  /user/requests/delete-account:
+    $ref: 'paths/user-settings.yaml#/request-delete-account'
+  /user/requests:
+    $ref: 'paths/user-settings.yaml#/requests'
+  /user/requests/{dataRequestId}:
+    $ref: 'paths/user-settings.yaml#/request-show'
+  /user/summaries:
+    $ref: 'paths/summaries.yaml#/user-summaries'
+
+  # Storage
+  /storage/upload-url:
+    $ref: 'paths/storage.yaml#/upload-url'
+
+  # Households
+  /households:
+    $ref: 'paths/households.yaml#/collection'
+  /households/{householdId}:
+    $ref: 'paths/households.yaml#/item'
+  /households/{householdId}/requests/delete:
+    $ref: 'paths/households.yaml#/request-delete'
+
+  # Connections
+  /households/search:
+    $ref: 'paths/connections.yaml#/search'
+  /households/{householdId}/connections:
+    $ref: 'paths/connections.yaml#/collection'
+  /households/{householdId}/connections/requests:
+    $ref: 'paths/connections.yaml#/pending-requests'
+  /households/{householdId}/connections/{connectionId}/accept:
+    $ref: 'paths/connections.yaml#/accept'
+  /households/{householdId}/connections/{connectionId}/reject:
+    $ref: 'paths/connections.yaml#/reject'
+  /households/{householdId}/connections/{connectionId}:
+    $ref: 'paths/connections.yaml#/item'
+
+  # Members
+  /households/{householdId}/members:
+    $ref: 'paths/members.yaml#/collection'
+  /households/{householdId}/members/{memberId}:
+    $ref: 'paths/members.yaml#/item'
+  /households/{householdId}/invitations:
+    $ref: 'paths/members.yaml#/invitations'
+  /households/{householdId}/invitations/{invitationId}:
+    $ref: 'paths/members.yaml#/invitationItem'
+  /households/{householdId}/invite-link:
+    $ref: 'paths/members.yaml#/generateInviteLink'
+  /households/{householdId}/invitations/{invitationId}/regenerate-link:
+    $ref: 'paths/members.yaml#/regenerateInviteLink'
+  /households/{householdId}/invitations/{invitationId}/resend:
+    $ref: 'paths/members.yaml#/resendInvitation'
+
+  # Tasks
+  /tasks:
+    $ref: 'paths/tasks.yaml#/collection'
+  /tasks/{taskId}:
+    $ref: 'paths/tasks.yaml#/item'
+  /tasks/{taskId}/complete:
+    $ref: 'paths/tasks.yaml#/complete'
+  /tasks/{taskId}/start:
+    $ref: 'paths/tasks.yaml#/start'
+  /tasks/{taskId}/messages:
+    $ref: 'paths/tasks.yaml#/messages'
+
+  # Appointments
+  /appointments:
+    $ref: 'paths/appointments.yaml#/collection'
+  /appointments/{appointmentId}:
+    $ref: 'paths/appointments.yaml#/item'
+
+  # Shops
+  /shops:
+    $ref: 'paths/shops.yaml#/collection'
+  /shops/{shopId}:
+    $ref: 'paths/shops.yaml#/item'
+
+  # Shopping Items
+  /shopping-items:
+    $ref: 'paths/shopping-items.yaml#/collection'
+  /shopping-items/{shoppingItemId}:
+    $ref: 'paths/shopping-items.yaml#/item'
+
+  # Meal Plans
+  /meal-plans:
+    $ref: 'paths/meal-plans.yaml#/collection'
+  /meal-plans/{mealPlanId}:
+    $ref: 'paths/meal-plans.yaml#/item'
+  /meal-plans/{mealPlanId}/meals:
+    $ref: 'paths/meal-plans.yaml#/meals'
+  /meal-plans/{mealPlanId}/meals/{mealId}:
+    $ref: 'paths/meal-plans.yaml#/meal-item'
+  /meals/{mealId}/shopping-items:
+    $ref: 'paths/meals.yaml#/shopping-items'
+  /meals/{mealId}/shopping-items/attach:
+    $ref: 'paths/meals.yaml#/attach-shopping-items'
+  /meals/{mealId}/shopping-items/detach:
+    $ref: 'paths/meals.yaml#/detach-shopping-items'
+
+  # Contacts
+  /contacts:
+    $ref: 'paths/contacts.yaml#/collection'
+  /contacts/{contactId}:
+    $ref: 'paths/contacts.yaml#/item'
+
+  # Linkups
+  /linkups:
+    $ref: 'paths/linkups.yaml#/collection'
+  /linkups/{linkupId}:
+    $ref: 'paths/linkups.yaml#/item'
+  /linkups/{linkupId}/select-dates:
+    $ref: 'paths/linkups.yaml#/select-dates'
+  /linkups/{linkupId}/confirm:
+    $ref: 'paths/linkups.yaml#/confirm'
+  /linkups/{linkupId}/cancel:
+    $ref: 'paths/linkups.yaml#/cancel'
+  # Appointment Extensions
+  /appointments/{appointmentId}/tasks:
+    $ref: 'paths/appointments.yaml#/appointment-tasks'
+  /appointments/{appointmentId}/tasks/attach:
+    $ref: 'paths/appointments.yaml#/attach-tasks'
+  /appointments/{appointmentId}/tasks/detach:
+    $ref: 'paths/appointments.yaml#/detach-tasks'
+  /appointments/invitable-people:
+    $ref: 'paths/appointments.yaml#/invitable-people'
+  /appointments/{appointmentId}/messages:
+    $ref: 'paths/appointments.yaml#/messages'
+  /appointments/{appointmentId}/participants:
+    $ref: 'paths/appointments.yaml#/participants'
+  /appointments/{appointmentId}/invite-user:
+    $ref: 'paths/appointments.yaml#/invite-user'
+  /appointments/{appointmentId}/invite-non-user:
+    $ref: 'paths/appointments.yaml#/invite-non-user'
+  /appointments/{appointmentId}/invite-connection:
+    $ref: 'paths/appointments.yaml#/invite-connection'
+  /appointments/{appointmentId}/respond:
+    $ref: 'paths/appointments.yaml#/respond'
+  /appointments/{appointmentId}/meal-plans:
+    $ref: 'paths/appointments.yaml#/appointment-meal-plans'
+  /appointments/{appointmentId}/ai-meal-plan:
+    $ref: 'paths/appointments.yaml#/ai-meal-plan'
+  /appointments/{appointmentId}/contacts/attach:
+    $ref: 'paths/appointments.yaml#/attach-contacts'
+  /appointments/{appointmentId}/contacts/detach:
+    $ref: 'paths/appointments.yaml#/detach-contacts'
+  /appointments/{appointmentId}/contacts/{contactId}/reached:
+    $ref: 'paths/appointments.yaml#/mark-contact-reached'
+  /appointments/{appointmentId}/reminder-settings:
+    $ref: 'paths/appointments.yaml#/reminder-settings'
+  /appointments/{appointmentId}/ics:
+    $ref: 'paths/calendar-export.yaml#/download-appointment'
+  /appointment-invitations/accept:
+    $ref: 'paths/appointments.yaml#/accept-invitation'
+
+  # Calendar Subscriptions
+  /calendar-subscriptions:
+    $ref: 'paths/calendar-subscriptions.yaml#/collection'
+  /calendar-subscriptions/{subscriptionId}:
+    $ref: 'paths/calendar-subscriptions.yaml#/item'
+  /calendar-subscriptions/{subscriptionId}/sync:
+    $ref: 'paths/calendar-subscriptions.yaml#/sync'
+
+  # Calendar Export
+  /user/calendar-feed-url:
+    $ref: 'paths/calendar-export.yaml#/feed-url'
+  /user/calendar-feed-token/regenerate:
+    $ref: 'paths/calendar-export.yaml#/regenerate-token'
+  /cal/{token}/{householdId}.ics:
+    $ref: 'paths/calendar-export.yaml#/feed'
+
+  # Holidays
+  /holidays/countries:
+    $ref: 'paths/holidays.yaml#/available-countries'
+  /holidays/selected:
+    $ref: 'paths/holidays.yaml#/selected-countries'
+
+  # Documents
+  /documents:
+    $ref: 'paths/documents.yaml#/collection'
+  /documents/search:
+    $ref: 'paths/documents.yaml#/search'
+  /documents/{documentId}:
+    $ref: 'paths/documents.yaml#/item'
+  /documents/{documentId}/download:
+    $ref: 'paths/documents.yaml#/download'
+  /documents/{documentId}/automation-preview:
+    $ref: 'paths/documents.yaml#/automation-preview'
+  /documents/{documentId}/automation-apply:
+    $ref: 'paths/documents.yaml#/automation-apply'
+
+  # Audio Messages
+  /audio-messages:
+    $ref: 'paths/audio-messages.yaml#/collection'
+  /audio-messages/{audioMessageId}:
+    $ref: 'paths/audio-messages.yaml#/item'
+  /audio-messages/{audioMessageId}/automation-preview:
+    $ref: 'paths/audio-messages.yaml#/automation-preview'
+  /audio-messages/{audioMessageId}/automation-apply:
+    $ref: 'paths/audio-messages.yaml#/automation-apply'
+
+  # Chat
+  /chat:
+    $ref: 'paths/chat.yaml#/send'
+  /chat/conversations:
+    $ref: 'paths/chat.yaml#/conversations'
+  /chat/conversations/{conversationId}:
+    $ref: 'paths/chat.yaml#/conversation-show'
+  /chat/messages/{messageId}/accept:
+    $ref: 'paths/chat.yaml#/accept-recommendations'
+
+  # Summary
+  /summary/daily:
+    $ref: 'paths/summary.yaml#/daily'
+  /summaries:
+    $ref: 'paths/summaries.yaml#/household-summaries'
+  /summaries/{summaryId}:
+    $ref: 'paths/summaries.yaml#/household-summary-show'
+
+  # Dashboard
+  /dashboard:
+    $ref: 'paths/dashboard.yaml#/index'
+
+  # Public Invitations
+  /invitations/accept:
+    $ref: 'paths/public-invitations.yaml#/accept'
+
+  # User Households
+  /user/households:
+    $ref: 'paths/user-households.yaml#/collection'
+  /user/default-household:
+    $ref: 'paths/user-households.yaml#/default-household'
+
+  # Invitations
+  /user/invitations:
+    $ref: 'paths/user-invitations.yaml#/collection'
+  /user/invitations/{invitationId}/accept:
+    $ref: 'paths/user-invitations.yaml#/accept'
+  /user/invitations/{invitationId}/reject:
+    $ref: 'paths/user-invitations.yaml#/reject'
+
+  # Push Tokens
+  /user/push-tokens:
+    $ref: 'paths/push-tokens.yaml#/collection'
+
+  # Subscriptions
+  /subscriptions/plans:
+    $ref: 'paths/subscriptions.yaml#/plans'
+  /webhooks/apple:
+    $ref: 'paths/subscriptions.yaml#/webhooks-apple'
+  /households/{householdId}/subscription/verify-purchase:
+    $ref: 'paths/subscriptions.yaml#/verify-purchase'
+  /households/{householdId}/subscription:
+    $ref: 'paths/subscriptions.yaml#/show'
+
+  # Support Tickets
+  /user/support-tickets:
+    $ref: 'paths/support-tickets.yaml#/collection'
+  /user/support-tickets/{supportTicketId}:
+    $ref: 'paths/support-tickets.yaml#/item'
+  /user/support-tickets/{supportTicketId}/messages:
+    $ref: 'paths/support-tickets.yaml#/messages'
+
+  # Cross-Household
+  /user/tasks:
+    $ref: 'paths/user-tasks.yaml#/collection'
+  /user/appointments:
+    $ref: 'paths/user-appointments.yaml#/collection'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    HouseholdId:
+      in: path
+      name: householdId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    HouseholdIdHeader:
+      in: header
+      name: X-Household-Id
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TaskId:
+      in: path
+      name: taskId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AppointmentId:
+      in: path
+      name: appointmentId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ContactId:
+      in: path
+      name: contactId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ShoppingItemId:
+      in: path
+      name: shoppingItemId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ShopId:
+      in: path
+      name: shopId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MealPlanId:
+      in: path
+      name: mealPlanId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    MealId:
+      in: path
+      name: mealId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    DocumentId:
+      in: path
+      name: documentId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AudioMessageId:
+      in: path
+      name: audioMessageId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    InvitationId:
+      in: path
+      name: invitationId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ConnectionId:
+      in: path
+      name: connectionId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    LinkupId:
+      in: path
+      name: linkupId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CalendarSubscriptionId:
+      in: path
+      name: subscriptionId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SupportTicketId:
+      in: path
+      name: supportTicketId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Page:
+      in: query
+      name: page
+      schema:
+        type: integer
+        minimum: 1
+    PerPage:
+      in: query
+      name: per_page
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 15
+  responses:
+    ValidationError:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+    ForbiddenError:
+      description: Forbidden
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFoundError:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnauthorizedError:
+      description: Unauthenticated
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InsufficientCreditsError:
+      description: Insufficient AI credits
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    MetaTimestamps:
+      type: object
+      required: [created_at, updated_at]
+      properties:
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    # Auth
+    RegisterRequest:
+      type: object
+      required: [name, email, password, password_confirmation]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        phone:
+          type: string
+          maxLength: 20
+          nullable: true
+          description: Optional phone number. Must be unique.
+        password:
+          type: string
+          format: password
+          minLength: 8
+        password_confirmation:
+          type: string
+          format: password
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+
+    SocialLoginRequest:
+      type: object
+      required: [provider, token]
+      properties:
+        provider:
+          type: string
+          enum: [google, apple]
+          description: The social authentication provider
+        token:
+          type: string
+          description: Access token obtained from the provider's OAuth flow
+
+    ForgotPasswordRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+
+    ResetPasswordRequest:
+      type: object
+      required: [token, password, password_confirmation]
+      properties:
+        token:
+          type: string
+          description: Password reset token received via email
+        password:
+          type: string
+          format: password
+          minLength: 8
+        password_confirmation:
+          type: string
+          format: password
+
+    MessageResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [message]
+          properties:
+            message:
+              type: string
+
+    AuthResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [user, token, firebase_token]
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+            token:
+              type: string
+              description: Sanctum bearer token
+            firebase_token:
+              type: string
+              nullable: true
+              description: Firebase custom token for authenticating with Firebase Realtime Database. Use with firebase.auth().signInWithCustomToken(). Expires after 1 hour; Firebase SDK handles refresh automatically after initial sign-in.
+
+    EmbeddedUser:
+      type: object
+      required: [id, name, email]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        username:
+          type: string
+          nullable: true
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        profile_picture_url:
+          type: string
+          format: uri
+          nullable: true
+
+    User:
+      type: object
+      required: [id, name, email, ai_credits, households, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        username:
+          type: string
+          nullable: true
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        ai_credits:
+          type: integer
+          description: Number of AI credits available
+          example: 100
+        email_verified_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Null if email has not been verified yet.
+        phone_verified_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Null if phone has not been verified yet.
+        default_household_id:
+          type: string
+          format: uuid
+          nullable: true
+        profile_picture_url:
+          type: string
+          format: uri
+          nullable: true
+        onboarding_step:
+          type: integer
+          description: Current onboarding step the user is on (0-based)
+          example: 0
+        onboarding_completed:
+          type: boolean
+          description: Whether the user has completed onboarding
+        households:
+          type: array
+          description: Household memberships. Use household_id as the X-Household-Id header value.
+          items:
+            type: object
+            required: [household_id, role]
+            properties:
+              household_id:
+                type: string
+                format: uuid
+              role:
+                type: string
+                enum: [owner, partner, delegate]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    UpdateProfileRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        username:
+          type: string
+          maxLength: 255
+          nullable: true
+        profile_picture_path:
+          type: string
+          maxLength: 500
+          nullable: true
+          description: Storage path from presigned upload URL
+
+    UserResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/User'
+
+    # User Settings
+    NotificationPreference:
+      type: object
+      required: [morning_summary_enabled, morning_summary_time, evening_summary_enabled, evening_summary_time, timezone, appointment_reminders_enabled, appointment_reminder_intervals, keep_in_touch_enabled]
+      properties:
+        morning_summary_enabled:
+          type: boolean
+        morning_summary_time:
+          type: string
+          pattern: '^\d{2}:\d{2}$'
+        evening_summary_enabled:
+          type: boolean
+        evening_summary_time:
+          type: string
+          pattern: '^\d{2}:\d{2}$'
+        timezone:
+          type: string
+        appointment_reminders_enabled:
+          type: boolean
+        appointment_reminder_intervals:
+          type: array
+          description: Minutes before appointment to send reminders (e.g. [15, 60, 1440])
+          items:
+            type: integer
+            minimum: 5
+            maximum: 10080
+        keep_in_touch_enabled:
+          type: boolean
+          description: Whether the keep-in-touch feature is enabled for this user
+        keep_in_touch_day:
+          type: string
+          nullable: true
+          enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+          description: Day of the week for the keep-in-touch appointment
+
+    UpdateNotificationPreferenceRequest:
+      type: object
+      properties:
+        morning_summary_enabled:
+          type: boolean
+        morning_summary_time:
+          type: string
+          pattern: '^\d{2}:\d{2}$'
+        evening_summary_enabled:
+          type: boolean
+        evening_summary_time:
+          type: string
+          pattern: '^\d{2}:\d{2}$'
+        timezone:
+          type: string
+        appointment_reminders_enabled:
+          type: boolean
+        appointment_reminder_intervals:
+          type: array
+          items:
+            type: integer
+            minimum: 5
+            maximum: 10080
+          minItems: 1
+          maxItems: 5
+        keep_in_touch_enabled:
+          type: boolean
+        keep_in_touch_day:
+          type: string
+          nullable: true
+          enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+
+    UpdateAppointmentReminderSettingsRequest:
+      type: object
+      required: [reminder_intervals]
+      properties:
+        reminder_intervals:
+          type: array
+          description: |
+            Minutes before appointment to send reminders. An empty array opts the
+            user out of all reminders for this appointment (including the start
+            notification). A reminder at 0 minutes (event start) is automatically
+            added when the array is non-empty.
+          maxItems: 10
+          items:
+            type: integer
+            minimum: 0
+            maximum: 40320
+
+    AppointmentReminderSettingsResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [appointment_id, user_id, reminder_intervals, is_custom]
+          properties:
+            id:
+              type: string
+              format: uuid
+              nullable: true
+            appointment_id:
+              type: string
+              format: uuid
+            user_id:
+              type: string
+              format: uuid
+            reminder_intervals:
+              type: array
+              items:
+                type: integer
+            is_custom:
+              type: boolean
+              description: True if these are per-appointment overrides; false if falling back to global defaults
+            created_at:
+              type: string
+              format: date-time
+              nullable: true
+            updated_at:
+              type: string
+              format: date-time
+              nullable: true
+
+    NotificationType:
+      type: string
+      enum: [appointment_reminder, household_invitation, morning_summary, evening_summary]
+      description: The type of notification
+
+    Notification:
+      type: object
+      required: [id, type, data, read_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/NotificationType'
+        data:
+          $ref: '#/components/schemas/NotificationData'
+        read_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    NotificationData:
+      type: object
+      required: [title, body, action]
+      properties:
+        title:
+          type: string
+        body:
+          type: string
+        route:
+          type: string
+          nullable: true
+        resourceType:
+          type: string
+          nullable: true
+        resourceId:
+          type: string
+          nullable: true
+        action:
+          type: string
+          default: view
+
+    SummaryType:
+      type: string
+      enum: [morning, evening]
+      description: The type of daily summary
+
+    Summary:
+      type: object
+      required: [id, household_id, user_id, type, narrative, data, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/SummaryType'
+        narrative:
+          type: string
+          description: AI-generated summary narrative
+        data:
+          type: object
+          description: Structured summary data (DailySummaryData)
+          properties:
+            tasks_due_today:
+              type: array
+              items:
+                type: object
+            overdue_tasks:
+              type: array
+              items:
+                type: object
+            appointments_today:
+              type: array
+              items:
+                type: object
+            pending_shopping_items:
+              type: integer
+            upcoming_meal_plans:
+              type: array
+              items:
+                type: object
+            meals_needing_groceries:
+              type: array
+              items:
+                type: object
+            tasks_completed_today:
+              type: array
+              items:
+                type: object
+        audio_url:
+          type: string
+          nullable: true
+          description: Temporary signed URL to the audio version of the summary (valid for 30 minutes)
+        created_at:
+          type: string
+          format: date-time
+
+    DataRequest:
+      type: object
+      required: [id, type, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+        status:
+          type: string
+        requestable_type:
+          type: string
+          nullable: true
+        requestable_id:
+          type: string
+          format: uuid
+          nullable: true
+        metadata:
+          type: object
+          nullable: true
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    # Storage
+    UploadUrlRequest:
+      type: object
+      required: [path, content_type]
+      properties:
+        path:
+          type: string
+          maxLength: 500
+          pattern: '^(documents|audio)/'
+        content_type:
+          type: string
+          maxLength: 255
+
+    UploadUrlResponse:
+      type: object
+      required: [url, headers, path, expires_at]
+      properties:
+        url:
+          type: string
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        path:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    # Households
+    CreateHouseholdRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+
+    UpdateHouseholdRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        username:
+          type: string
+          maxLength: 255
+          nullable: true
+          description: Unique household username for connections (alphanumeric, dashes, underscores)
+
+    Household:
+      type: object
+      required: [id, name, owner_user_id, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        username:
+          type: string
+          nullable: true
+        owner_user_id:
+          type: string
+          format: uuid
+        storage_slug:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    HouseholdResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Household'
+
+    # Connections
+    SendConnectionRequest:
+      type: object
+      required: [username]
+      properties:
+        username:
+          type: string
+          description: Username of the household to connect with
+        message:
+          type: string
+          maxLength: 500
+          nullable: true
+          description: Optional message to include with the connection request
+
+    HouseholdConnection:
+      type: object
+      required: [id, connected_household, requester_household_id, receiver_household_id, status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        connected_household:
+          type: object
+          required: [id, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            username:
+              type: string
+              nullable: true
+        requester_household_id:
+          type: string
+          format: uuid
+        receiver_household_id:
+          type: string
+          format: uuid
+        message:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [pending, accepted, rejected]
+        accepted_at:
+          type: string
+          format: date-time
+          nullable: true
+        requested_by:
+          nullable: true
+          $ref: '#/components/schemas/EmbeddedUser'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    HouseholdConnectionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/HouseholdConnection'
+
+    HouseholdConnectionCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/HouseholdConnection'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    HouseholdSearchResult:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        username:
+          type: string
+          nullable: true
+
+    HouseholdSearchResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/HouseholdSearchResult'
+
+    # Members
+    AddMemberRequest:
+      type: object
+      required: [name, role]
+      description: At least one of email or phone must be provided.
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          nullable: true
+          description: Required if phone is not provided
+        phone:
+          type: string
+          maxLength: 20
+          nullable: true
+          description: Required if email is not provided
+        name:
+          type: string
+          maxLength: 255
+        role:
+          type: string
+          enum: [owner, partner, delegate]
+        relationship:
+          type: string
+          enum: [parent, child, spouse, sibling, guardian, other]
+          nullable: true
+
+    GenerateInviteLinkRequest:
+      type: object
+      required: [name, role]
+      description: |
+        Creates a link-based invitation that can be shared via any channel (WhatsApp, iMessage, etc.).
+        No email or phone required — the invitee provides their own contact info when accepting.
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          description: The invitee's name
+        role:
+          type: string
+          enum: [owner, partner, delegate]
+        relationship:
+          type: string
+          enum: [parent, child, spouse, sibling, guardian, other]
+          nullable: true
+
+    GenerateInviteLinkResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [invitation, invite_url]
+          properties:
+            invitation:
+              $ref: '#/components/schemas/HouseholdInvitation'
+            invite_url:
+              type: string
+              format: uri
+              description: The shortened invite link URL for sharing
+
+    Member:
+      type: object
+      required: [id, household_id, user_id, role, relationship, user, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [owner, partner, delegate]
+        relationship:
+          type: string
+          enum: [parent, child, spouse, sibling, guardian, other]
+          nullable: true
+        user:
+          $ref: '#/components/schemas/EmbeddedUser'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    MemberResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Member'
+
+    MemberCollectionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Member'
+
+    # Tasks
+    CreateTaskRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          maxLength: 255
+        description:
+          type: string
+          nullable: true
+        assigned_to_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+        priority:
+          type: string
+          enum: [low, medium, high]
+          default: medium
+        recurrence_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+          nullable: true
+          description: "Interval in days between occurrences (e.g. 7 for weekly, 30 for monthly)"
+
+    UpdateTaskRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 255
+        description:
+          type: string
+          nullable: true
+        assigned_to_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+        priority:
+          type: string
+          enum: [low, medium, high]
+        status:
+          type: string
+          enum: [pending, in_progress, completed]
+        scope:
+          type: string
+          enum: [this, this_and_future, all]
+          description: "For recurring tasks: which occurrences to update"
+
+    Task:
+      type: object
+      required: [id, household_id, title, status, priority, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        assigned_to_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          enum: [pending, in_progress, completed]
+        priority:
+          type: string
+          enum: [low, medium, high]
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: "Timestamp the task was first marked in_progress. Null if never started."
+        is_recurring:
+          type: boolean
+          description: "Whether this task is part of a recurring series"
+        recurrence_days:
+          type: integer
+          nullable: true
+          description: "Interval in days between occurrences"
+        series_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: "UUID grouping all occurrences of a recurring series"
+        overdue_days:
+          type: integer
+          nullable: true
+          description: "Number of days the task is overdue. null if no due date, 0 if completed or not yet due."
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    TaskResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Task'
+
+    TaskCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Task'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    TaskMessage:
+      type: object
+      required: [id, task_id, author_type, body, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        task_id:
+          type: string
+          format: uuid
+        author_type:
+          type: string
+          enum: [user, agent]
+          description: "Whether the comment was posted by a household member or by the AI assistant."
+        user:
+          nullable: true
+          $ref: '#/components/schemas/EmbeddedUser'
+        body:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    StoreTaskMessageRequest:
+      type: object
+      required: [body]
+      properties:
+        body:
+          type: string
+          maxLength: 5000
+
+    TaskMessageResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/TaskMessage'
+
+    TaskMessageCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaskMessage'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # Appointments
+    CreateAppointmentRequest:
+      type: object
+      required: [title, starts_at]
+      properties:
+        title:
+          type: string
+          maxLength: 255
+        type:
+          type: string
+          enum: [general, keep_in_touch]
+          default: general
+          description: "Appointment type. Use 'keep_in_touch' for keep-in-touch appointments."
+        location:
+          type: string
+          maxLength: 255
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+        shared_with_household:
+          type: boolean
+          default: false
+        shared_with_all_connections:
+          type: boolean
+          default: false
+          description: Share this appointment with all connected households
+        shared_with_connection_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: Share with specific household connections (array of connection UUIDs)
+        recurrence_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+          nullable: true
+          description: "Interval in days between occurrences (e.g. 7 for weekly, 30 for monthly)"
+        contact_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: Contact UUIDs to attach to this appointment (for keep-in-touch)
+        reminder_intervals:
+          type: array
+          maxItems: 10
+          items:
+            type: integer
+            minimum: 0
+            maximum: 40320
+          description: |
+            Optional custom reminder intervals (minutes before start) for this
+            appointment. If omitted, the creator's global notification preference
+            defaults are used. An "event starting" reminder is always added
+            unless the array is empty (which opts the user out entirely).
+
+    UpdateAppointmentRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 255
+        location:
+          type: string
+          maxLength: 255
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+        shared_with_household:
+          type: boolean
+        shared_with_all_connections:
+          type: boolean
+          description: Share this appointment with all connected households
+        shared_with_connection_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: Share with specific household connections (array of connection UUIDs)
+        scope:
+          type: string
+          enum: [this, this_and_future, all]
+          description: "For recurring appointments: which occurrences to update"
+        contact_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: Contact UUIDs to sync with this appointment
+
+    Appointment:
+      type: object
+      required: [id, household_id, type, title, starts_at, shared_with_household, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        created_by_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        type:
+          type: string
+          enum: [general, keep_in_touch, holiday]
+          description: "Appointment type"
+        title:
+          type: string
+        location:
+          type: string
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+        shared_with_household:
+          type: boolean
+        shared_with_all_connections:
+          type: boolean
+          description: Whether this appointment is shared with all connected households
+        shared_connection_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: Connection UUIDs this appointment is shared with
+        is_recurring:
+          type: boolean
+          description: "Whether this appointment is part of a recurring series"
+        recurrence_days:
+          type: integer
+          nullable: true
+          description: "Interval in days between occurrences"
+        series_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: "UUID grouping all occurrences of a recurring series"
+        user:
+          nullable: true
+          $ref: '#/components/schemas/EmbeddedUser'
+        contacts:
+          type: array
+          description: "Contacts attached to this appointment (present for keep_in_touch type)"
+          items:
+            $ref: '#/components/schemas/AppointmentContact'
+        is_external:
+          type: boolean
+          description: "Whether this appointment was imported from an external calendar subscription"
+        calendar_subscription_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: "Source calendar subscription ID, if this appointment was imported"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AppointmentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Appointment'
+
+    AppointmentCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appointment'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # Contacts
+    Contact:
+      type: object
+      required: [id, household_id, name, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        phone:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        keep_in_touch_frequency_days:
+          type: integer
+          nullable: true
+          description: "How often (in days) the user wants to reach out to this contact"
+        last_contacted_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AppointmentContact:
+      type: object
+      description: "A contact attached to an appointment with reach tracking"
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        phone:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        keep_in_touch_frequency_days:
+          type: integer
+          nullable: true
+        last_contacted_at:
+          type: string
+          format: date-time
+          nullable: true
+        contacted_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: "When this contact was reached for this specific appointment (null = not yet reached)"
+        pivot_notes:
+          type: string
+          nullable: true
+          description: "Notes specific to this contact on this appointment"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateContactRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        phone:
+          type: string
+          maxLength: 50
+          nullable: true
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        keep_in_touch_frequency_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+          nullable: true
+
+    UpdateContactRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        phone:
+          type: string
+          maxLength: 50
+          nullable: true
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        keep_in_touch_frequency_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+          nullable: true
+
+    ContactResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Contact'
+
+    ContactCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Contact'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # Shops
+    CreateShopRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        address:
+          type: string
+          maxLength: 255
+          nullable: true
+        notes:
+          type: string
+          maxLength: 255
+          nullable: true
+
+    Shop:
+      type: object
+      required: [id, household_id, name, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        address:
+          type: string
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ShopResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Shop'
+
+    # Shopping Items
+    CreateShoppingItemRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        quantity:
+          type: string
+          maxLength: 255
+          nullable: true
+        category:
+          type: string
+          enum: [grocery, bathroom_essential, household_item, wish_list, other]
+          default: grocery
+        shop_id:
+          type: string
+          format: uuid
+          nullable: true
+
+    UpdateShoppingItemRequest:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [pending, bought, unavailable]
+        category:
+          type: string
+          enum: [grocery, bathroom_essential, household_item, wish_list, other]
+        shop_id:
+          type: string
+          format: uuid
+          nullable: true
+
+    ShoppingItem:
+      type: object
+      required: [id, household_id, name, status, category, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        quantity:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [pending, bought, unavailable]
+        category:
+          type: string
+          enum: [grocery, bathroom_essential, household_item, wish_list, other]
+        shop_id:
+          type: string
+          format: uuid
+          nullable: true
+        meal_id:
+          type: string
+          format: uuid
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ShoppingItemResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/ShoppingItem'
+
+    ShoppingItemCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShoppingItem'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # Meal Plans
+    CreateMealPlanRequest:
+      type: object
+      required: [starts_at, ends_at]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          nullable: true
+          description: Optional. Auto-generated from dates if not provided.
+        starts_at:
+          type: string
+          format: date
+          description: Must not overlap with an existing meal plan in the same household.
+        ends_at:
+          type: string
+          format: date
+          description: Must be on or after starts_at. Must not overlap with an existing meal plan in the same household.
+        notes:
+          type: string
+          nullable: true
+        meals:
+          type: array
+          items:
+            $ref: '#/components/schemas/MealInput'
+
+    UpdateMealPlanRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        starts_at:
+          type: string
+          format: date
+        ends_at:
+          type: string
+          format: date
+        notes:
+          type: string
+          nullable: true
+
+    AddMealsRequest:
+      type: object
+      required: [meals]
+      properties:
+        meals:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/MealInput'
+
+    MealInput:
+      type: object
+      required: [date, type, title]
+      properties:
+        date:
+          type: string
+          format: date
+        type:
+          type: string
+          enum: [breakfast, lunch, dinner, snack]
+        title:
+          type: string
+          maxLength: 255
+        recipe:
+          type: string
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+
+    MealPlan:
+      type: object
+      required: [id, household_id, name, starts_at, ends_at, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: Auto-generated from dates if not provided at creation.
+        starts_at:
+          type: string
+          format: date
+        ends_at:
+          type: string
+          format: date
+        notes:
+          type: string
+          nullable: true
+        meals:
+          type: array
+          items:
+            $ref: '#/components/schemas/Meal'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Meal:
+      type: object
+      required: [id, meal_plan_id, date, type, title, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        meal_plan_id:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+        type:
+          type: string
+          enum: [breakfast, lunch, dinner, snack]
+        title:
+          type: string
+        recipe:
+          type: string
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        shopping_items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShoppingItem'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    MealPlanResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/MealPlan'
+
+    MealPlanCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MealPlan'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # Documents
+    CreateDocumentRequest:
+      type: object
+      required: [storage_path, original_filename, mime_type]
+      properties:
+        storage_path:
+          type: string
+          maxLength: 500
+        original_filename:
+          type: string
+          maxLength: 255
+        mime_type:
+          type: string
+          maxLength: 255
+        title:
+          type: string
+          maxLength: 255
+          nullable: true
+        is_private:
+          type: boolean
+
+    Document:
+      type: object
+      required: [id, household_id, original_filename, storage_path, extraction_status, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          nullable: true
+        original_filename:
+          type: string
+        storage_path:
+          type: string
+        mime_type:
+          type: string
+        document_type:
+          type: string
+          enum: [pending, letter, invoice, appointment_notice, insurance, government, medical, school, utility, other]
+          nullable: true
+        is_private:
+          type: boolean
+        uploaded_by_user_id:
+          type: string
+          format: uuid
+        extraction_status:
+          type: string
+          enum: [pending, processing, completed, failed]
+        extracted_payload:
+          type: object
+          additionalProperties: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    DocumentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Document'
+
+    DocumentCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Document'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    DownloadUrlResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [url, filename]
+          properties:
+            url:
+              type: string
+            filename:
+              type: string
+
+    ApplyAutomationRequest:
+      type: object
+      required: [types]
+      properties:
+        types:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [tasks, appointments]
+
+    AutomationApplyResult:
+      type: object
+      required: [document_id, created]
+      properties:
+        document_id:
+          type: string
+          format: uuid
+        created:
+          type: object
+          required: [tasks, appointments]
+          properties:
+            tasks:
+              type: integer
+            appointments:
+              type: integer
+
+    AutomationPreview:
+      type: object
+      required: [document_id, suggestions]
+      properties:
+        document_id:
+          type: string
+          format: uuid
+        suggestions:
+          type: object
+          required: [tasks, appointments]
+          properties:
+            tasks:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+            appointments:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+
+    AutomationApplyResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/AutomationApplyResult'
+
+    AutomationPreviewResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/AutomationPreview'
+
+    # Audio Messages
+    CreateAudioMessageRequest:
+      type: object
+      required: [storage_path, original_filename, mime_type]
+      properties:
+        storage_path:
+          type: string
+          maxLength: 500
+        original_filename:
+          type: string
+          maxLength: 255
+        mime_type:
+          type: string
+          maxLength: 255
+
+    AudioMessage:
+      type: object
+      required: [id, household_id, uploaded_by_user_id, original_filename, mime_type, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        uploaded_by_user_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        mime_type:
+          type: string
+        extraction_status:
+          type: string
+          enum: [pending, processing, completed, failed]
+          nullable: true
+        transcription:
+          type: string
+          nullable: true
+        extracted_payload:
+          type: object
+          additionalProperties: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AudioMessageResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/AudioMessage'
+
+    AudioMessageCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AudioMessage'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    AudioApplyAutomationRequest:
+      type: object
+      required: [types]
+      properties:
+        types:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [tasks, appointments, shopping_items]
+
+    AudioAutomationPreview:
+      type: object
+      required: [audio_message_id, suggestions]
+      properties:
+        audio_message_id:
+          type: string
+          format: uuid
+        suggestions:
+          type: object
+          additionalProperties: true
+
+    AudioAutomationApplyResult:
+      type: object
+      required: [audio_message_id, created]
+      properties:
+        audio_message_id:
+          type: string
+          format: uuid
+        created:
+          type: object
+          additionalProperties: true
+
+    # Chat
+    SendChatRequest:
+      type: object
+      description: Send a text message, voice message, or both. At least one of message or audio_storage_path is required.
+      properties:
+        message:
+          type: string
+          maxLength: 2000
+          description: Text message. Required if audio_storage_path is not provided.
+        conversation_id:
+          type: string
+          format: uuid
+          nullable: true
+        audio_storage_path:
+          type: string
+          maxLength: 500
+          description: R2 storage path of uploaded audio file. Required if message is not provided.
+        audio_original_filename:
+          type: string
+          maxLength: 255
+          description: Original filename of the audio. Required when audio_storage_path is provided.
+        audio_mime_type:
+          type: string
+          maxLength: 255
+          description: MIME type of the audio (e.g. audio/mpeg). Required when audio_storage_path is provided.
+        image_storage_path:
+          type: string
+          maxLength: 500
+          nullable: true
+          description: R2 storage path of an uploaded image file. The AI will analyze the image using vision capabilities.
+
+    AcceptRecommendationsRequest:
+      type: object
+      required: [indices]
+      properties:
+        indices:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+            minimum: 0
+
+    Conversation:
+      type: object
+      required: [id, household_id, user_id, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ChatMessage:
+      type: object
+      required: [id, role, content, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        metadata:
+          $ref: '#/components/schemas/ChatMessageMetadata'
+        audio_url:
+          type: string
+          nullable: true
+          description: Presigned temporary URL for audio playback. Present only for voice messages.
+        audio_mime_type:
+          type: string
+          nullable: true
+          description: MIME type of the audio file. Present only for voice messages.
+        image_url:
+          type: string
+          nullable: true
+          description: Presigned temporary URL for image display. Present only for messages with attached images.
+        created_at:
+          type: string
+          format: date-time
+
+    ChatMessageMetadata:
+      type: object
+      nullable: true
+      description: Structured data attached to assistant messages containing recommendations and clarifications.
+      properties:
+        recommendations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Recommendation'
+        clarifications:
+          type: array
+          items:
+            $ref: '#/components/schemas/Clarification'
+      example:
+        recommendations:
+          - action: create
+            type: task
+            title: Call the plumber
+            due_at: "2026-03-28T10:00:00+00:00"
+          - action: update
+            type: appointment
+            id: "019d271a-9398-70bd-bf55-db3a1cae7ce7"
+            starts_at: "2026-03-29T14:00:00+00:00"
+          - action: complete
+            type: task
+            id: "019d256a-d87e-71f7-9796-eb6951fddff6"
+          - action: delete
+            type: shopping_item
+            id: "019d2f3b-1234-5678-abcd-ef0123456789"
+        clarifications:
+          - question: "What time should the appointment be?"
+            options: ["9:00 AM", "10:00 AM", "2:00 PM"]
+
+    Recommendation:
+      type: object
+      required: [action, type]
+      description: |
+        An AI-suggested action on a household item. The `action` field determines what
+        operation to perform. For `update`, `complete`, and `delete`, the `id` field is
+        required and must reference an existing item.
+      properties:
+        action:
+          type: string
+          enum: [create, update, complete, delete]
+          description: The operation to perform.
+        type:
+          type: string
+          enum: [task, appointment, shopping_item, meal_plan, document]
+          description: The type of item to act on.
+        id:
+          type: string
+          format: uuid
+          description: UUID of the existing item. Required for update/complete/delete actions.
+        title:
+          type: string
+          description: Item title. Used for create and update.
+        description:
+          type: string
+          nullable: true
+          description: Task description. Used for create/update on tasks.
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Task due date (ISO 8601 with timezone). Used for create/update on tasks.
+        priority:
+          type: string
+          enum: [low, medium, high]
+          description: Task priority. Used for update on tasks.
+        status:
+          type: string
+          description: "Item status. Used for update on tasks (pending/completed) or shopping items (pending/bought)."
+        location:
+          type: string
+          nullable: true
+          description: Appointment location. Used for create/update on appointments.
+        notes:
+          type: string
+          nullable: true
+          description: Additional notes. Used for create/update on appointments.
+        starts_at:
+          type: string
+          format: date-time
+          description: Appointment start time (ISO 8601 with timezone). Used for create/update on appointments.
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Appointment end time (ISO 8601 with timezone). Used for create/update on appointments.
+        name:
+          type: string
+          description: Shopping item name. Used for create on shopping_item.
+        quantity:
+          type: string
+          nullable: true
+          description: Shopping item quantity. Used for create on shopping_item.
+        category:
+          type: string
+          enum: [grocery, bathroom_essential, household_item, wish_list, other]
+          description: Shopping item category. Used for create on shopping_item.
+        meal_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Link shopping item to a specific meal. Used for create on shopping_item.
+        meals:
+          type: array
+          description: Nested meals for meal_plan creation.
+          items:
+            type: object
+            properties:
+              date:
+                type: string
+                format: date
+              type:
+                type: string
+                enum: [breakfast, lunch, dinner, snack]
+              title:
+                type: string
+              recipe:
+                type: string
+                nullable: true
+        is_private:
+          type: boolean
+          description: Whether the document is private (visible only to uploader) or shared with the household. Used for create on documents.
+
+    Clarification:
+      type: object
+      required: [question, options]
+      description: A clarifying question with selectable options, rendered as tappable buttons in the UI.
+      properties:
+        question:
+          type: string
+          description: The question text to display.
+        options:
+          type: array
+          minItems: 2
+          maxItems: 5
+          items:
+            type: string
+          description: Selectable answer options.
+
+    AcceptRecommendationsResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [message_id, created]
+          properties:
+            message_id:
+              type: string
+              format: uuid
+            created:
+              type: object
+              description: Counts of items affected by the accepted recommendations.
+              properties:
+                tasks:
+                  type: integer
+                  description: Number of tasks created.
+                appointments:
+                  type: integer
+                  description: Number of appointments created.
+                shoppingItems:
+                  type: integer
+                  description: Number of shopping items created.
+                mealPlans:
+                  type: integer
+                  description: Number of meal plans created.
+                documents:
+                  type: integer
+                  description: Number of documents saved.
+                updated:
+                  type: integer
+                  description: Number of items updated.
+                completed:
+                  type: integer
+                  description: Number of tasks marked complete.
+                deleted:
+                  type: integer
+                  description: Number of items deleted.
+          example:
+            message_id: "019d271a-9398-70bd-bf55-db3a1cae7ce7"
+            created:
+              tasks: 1
+              appointments: 0
+              shoppingItems: 0
+              mealPlans: 0
+              updated: 1
+              completed: 1
+              deleted: 0
+
+    ConversationResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Conversation'
+
+    ConversationCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Conversation'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # Summary
+    DailySummary:
+      type: object
+      required: [tasks_due_today, overdue_tasks, appointments_today, pending_shopping_items]
+      properties:
+        tasks_due_today:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        overdue_tasks:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        appointments_today:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        pending_shopping_items:
+          type: integer
+        upcoming_meal_plans:
+          type: array
+          description: Meal plans starting within the next 3 days
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+              starts_at:
+                type: string
+                format: date
+              ends_at:
+                type: string
+                format: date
+              pending_items_count:
+                type: integer
+                description: Number of linked shopping items still pending
+              upcoming_meals:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    date:
+                      type: string
+                      format: date
+                    type:
+                      type: string
+                      enum: [breakfast, lunch, dinner, snack]
+                    title:
+                      type: string
+        meals_needing_groceries:
+          type: array
+          description: Upcoming meals (within 3 days) that have pending shopping items
+          items:
+            type: object
+            properties:
+              meal_title:
+                type: string
+              meal_date:
+                type: string
+                format: date
+              days_until:
+                type: integer
+                description: Number of days until the meal
+              pending_items:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    quantity:
+                      type: string
+                      nullable: true
+
+    DailySummaryResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/DailySummary'
+
+    # Dashboard
+    DashboardResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [counts, timeline]
+          properties:
+            counts:
+              $ref: '#/components/schemas/DashboardCounts'
+            timeline:
+              type: array
+              items:
+                $ref: '#/components/schemas/TimelineItem'
+
+    DashboardCounts:
+      type: object
+      required: [appointments_today, tasks_due_today, overdue_tasks, pending_shopping_items]
+      properties:
+        appointments_today:
+          type: integer
+        tasks_due_today:
+          type: integer
+        overdue_tasks:
+          type: integer
+        pending_shopping_items:
+          type: integer
+
+    TimelineItem:
+      type: object
+      required: [type, sort_order, id, title]
+      properties:
+        type:
+          type: string
+          enum: [appointment, task]
+        sort_order:
+          type: integer
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+        location:
+          type: string
+          nullable: true
+        due_at:
+          type: string
+          format: date-time
+        priority:
+          type: string
+          enum: [low, medium, high]
+        is_overdue:
+          type: boolean
+
+    # Shared
+    PaginationMeta:
+      type: object
+      required: [current_page, per_page, total]
+      properties:
+        current_page:
+          type: integer
+        per_page:
+          type: integer
+        total:
+          type: integer
+
+    ErrorResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+
+    ValidationErrorResponse:
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          required: [errors]
+          properties:
+            errors:
+              type: object
+              additionalProperties:
+                type: array
+                items:
+                  type: string
+
+    # User Households
+    UserHousehold:
+      type: object
+      required: [id, name, role, relationship, is_default, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        role:
+          type: string
+          enum: [owner, partner, delegate]
+        relationship:
+          type: string
+          enum: [parent, child, spouse, sibling, guardian, other]
+          nullable: true
+        is_default:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    UserHouseholdCollectionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserHousehold'
+
+    SetDefaultHouseholdRequest:
+      type: object
+      required: [household_id]
+      properties:
+        household_id:
+          type: string
+          format: uuid
+
+    # Invitations
+    HouseholdInvitation:
+      type: object
+      required: [id, household_id, household_name, channel, name, role, status, expires_at, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        household_name:
+          type: string
+          nullable: true
+        invited_by:
+          $ref: '#/components/schemas/EmbeddedUser'
+          nullable: true
+        channel:
+          type: string
+          enum: [email, sms, link]
+        contact:
+          type: string
+          nullable: true
+          description: The primary email address or phone number (null for link invitations)
+        email:
+          type: string
+          format: email
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+        name:
+          type: string
+        role:
+          type: string
+          enum: [owner, partner, delegate]
+        relationship:
+          type: string
+          enum: [parent, child, spouse, sibling, guardian, other]
+          nullable: true
+        status:
+          type: string
+          enum: [pending, accepted, rejected, expired]
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    HouseholdInvitationResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/HouseholdInvitation'
+
+    HouseholdInvitationCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/HouseholdInvitation'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    UpdateInvitationRequest:
+      type: object
+      description: All fields are optional. Only provided fields will be updated.
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          nullable: true
+        phone:
+          type: string
+          maxLength: 20
+          nullable: true
+        role:
+          type: string
+          enum: [owner, partner, delegate]
+        relationship:
+          type: string
+          enum: [parent, child, spouse, sibling, guardian, other]
+          nullable: true
+
+    AcceptInvitationByTokenRequest:
+      type: object
+      required: [token, password]
+      description: |
+        For new users: provide token + password + password_confirmation.
+        For existing users: provide token + password (their existing password).
+        For link-based invitations: also provide email (required) and optionally phone.
+      properties:
+        token:
+          type: string
+          description: The invitation token from the email/SMS/share link
+        email:
+          type: string
+          format: email
+          nullable: true
+          description: Required for link-based invitations. The invitee's email address.
+        phone:
+          type: string
+          nullable: true
+          description: Optional phone number (used with link-based invitations)
+        password:
+          type: string
+          format: password
+          minLength: 8
+          description: New password (new user) or existing password (existing user)
+        password_confirmation:
+          type: string
+          format: password
+          nullable: true
+          description: Required for new users to confirm password
+
+    RejectInvitationRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          nullable: true
+          description: Optional reason for rejecting the invitation
+
+    # Cross-Household
+    CrossHouseholdTask:
+      allOf:
+        - $ref: '#/components/schemas/Task'
+        - type: object
+          required: [household_name]
+          properties:
+            household_name:
+              type: string
+
+    CrossHouseholdTaskCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CrossHouseholdTask'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    CrossHouseholdAppointment:
+      allOf:
+        - $ref: '#/components/schemas/Appointment'
+        - type: object
+          required: [household_name, is_from_connection]
+          properties:
+            household_name:
+              type: string
+            is_from_connection:
+              type: boolean
+              description: Whether this appointment comes from a connected household (not the user's own)
+
+    # Push Tokens
+    RegisterPushTokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: Expo push token
+          pattern: '^ExponentPushToken\[.+\]$'
+          example: ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]
+        device_name:
+          type: string
+          nullable: true
+          maxLength: 255
+          example: iPhone 15
+        platform:
+          type: string
+          nullable: true
+          enum: [ios, android]
+
+    CrossHouseholdAppointmentCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CrossHouseholdAppointment'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    # Linkups
+    EmbeddedHousehold:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        username:
+          type: string
+          nullable: true
+
+    LinkupProposedDate:
+      type: object
+      required: [id, proposed_date, selected_by_recipient, confirmed, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        proposed_date:
+          type: string
+          format: date
+        proposed_start_time:
+          type: string
+          nullable: true
+          pattern: '^\d{2}:\d{2}(:\d{2})?$'
+          description: 'Optional start time (HH:MM or HH:MM:SS)'
+        proposed_end_time:
+          type: string
+          nullable: true
+          pattern: '^\d{2}:\d{2}(:\d{2})?$'
+          description: 'Optional end time (HH:MM or HH:MM:SS)'
+        selected_by_recipient:
+          type: boolean
+        confirmed:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AppointmentMessage:
+      type: object
+      required: [id, user, body, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user:
+          nullable: true
+          $ref: '#/components/schemas/EmbeddedUser'
+        body:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    AppointmentParticipant:
+      type: object
+      required: [id, user, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user:
+          nullable: true
+          $ref: '#/components/schemas/EmbeddedUser'
+        status:
+          type: string
+          enum: [pending, accepted, declined]
+        responded_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    AppointmentInvitationSchema:
+      type: object
+      required: [id, status, channel, expires_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+        channel:
+          type: string
+          enum: [email, sms]
+        status:
+          type: string
+          enum: [pending, accepted]
+        expires_at:
+          type: string
+          format: date-time
+        invited_by:
+          nullable: true
+          $ref: '#/components/schemas/EmbeddedUser'
+        created_at:
+          type: string
+          format: date-time
+
+    Linkup:
+      type: object
+      required: [id, title, status, creator_household, recipient_household, household_connection_id, proposed_dates, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        notes:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [proposed, date_selected, confirmed, cancelled]
+        creator_household:
+          $ref: '#/components/schemas/EmbeddedHousehold'
+        recipient_household:
+          $ref: '#/components/schemas/EmbeddedHousehold'
+        household_connection_id:
+          type: string
+          format: uuid
+        proposed_dates:
+          type: array
+          items:
+            $ref: '#/components/schemas/LinkupProposedDate'
+        confirmed_date:
+          nullable: true
+          $ref: '#/components/schemas/LinkupProposedDate'
+        appointment:
+          nullable: true
+          $ref: '#/components/schemas/Appointment'
+        meal_plans:
+          type: array
+          items:
+            $ref: '#/components/schemas/MealPlan'
+        created_by:
+          nullable: true
+          $ref: '#/components/schemas/EmbeddedUser'
+        confirmed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    LinkupResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Linkup'
+
+    LinkupCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Linkup'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    AppointmentMessageResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/AppointmentMessage'
+
+    AppointmentMessageCollectionResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AppointmentMessage'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    AttachDetachTasksRequest:
+      type: object
+      required: [task_ids]
+      properties:
+        task_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+          description: UUIDs of tasks to attach or detach
+
+    InvitablePerson:
+      type: object
+      required: [id, name, username, email, source]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        profile_picture_url:
+          type: string
+          format: uri
+          nullable: true
+        source:
+          type: string
+          enum: [connection, past_participant]
+          description: Where this user was found — connected household or past appointment participant
+        last_invited_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When this user was last added to one of your appointments (null for connection-only users)
+
+    InvitablePeopleResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvitablePerson'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    AppointmentParticipantResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/AppointmentParticipant'
+
+    AppointmentInvitationResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/AppointmentInvitationSchema'
+
+    CreateLinkupRequest:
+      type: object
+      required: [title, household_connection_id, proposed_dates]
+      properties:
+        title:
+          type: string
+          maxLength: 255
+        notes:
+          type: string
+          nullable: true
+        household_connection_id:
+          type: string
+          format: uuid
+          description: ID of an accepted household connection
+        proposed_dates:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [date]
+            properties:
+              date:
+                type: string
+                format: date
+                description: Must be today or in the future
+              start_time:
+                type: string
+                nullable: true
+                pattern: '^\d{2}:\d{2}$'
+                description: 'Optional start time (HH:MM)'
+              end_time:
+                type: string
+                nullable: true
+                pattern: '^\d{2}:\d{2}$'
+                description: 'Optional end time (HH:MM), must be after start_time'
+
+    SelectLinkupDatesRequest:
+      type: object
+      required: [selected_date_ids]
+      properties:
+        selected_date_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+          description: UUIDs of LinkupProposedDate records to select
+
+    ConfirmLinkupRequest:
+      type: object
+      required: [confirmed_date_id]
+      properties:
+        confirmed_date_id:
+          type: string
+          format: uuid
+          description: UUID of the chosen LinkupProposedDate (must have been selected by recipient)
+        appointment_title:
+          type: string
+          maxLength: 255
+          nullable: true
+          description: Override title for the created appointment (defaults to linkup title)
+        appointment_notes:
+          type: string
+          nullable: true
+          description: Override notes for the created appointment (defaults to linkup notes)
+
+    SendAppointmentMessageRequest:
+      type: object
+      required: [body]
+      properties:
+        body:
+          type: string
+          maxLength: 5000
+
+    InviteUserToAppointmentRequest:
+      type: object
+      description: Provide either user_id or username to identify the user to invite.
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Required if username is not provided
+        username:
+          type: string
+          nullable: true
+          description: Required if user_id is not provided
+
+    InviteNonUserToAppointmentRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          nullable: true
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          nullable: true
+          description: Required if phone is not provided
+        phone:
+          type: string
+          maxLength: 20
+          nullable: true
+          description: Required if email is not provided
+
+    InviteConnectionToAppointmentRequest:
+      type: object
+      required: [connection_id]
+      properties:
+        connection_id:
+          type: string
+          format: uuid
+          description: ID of an accepted household connection
+
+    RespondToAppointmentParticipationRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [accepted, declined]
+
+    AcceptAppointmentInvitationRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: Invitation token from email/SMS link
+        name:
+          type: string
+          maxLength: 255
+          description: Required for new users
+        password:
+          type: string
+          minLength: 8
+          description: Required for new users
+        password_confirmation:
+          type: string
+          description: Required with password
+        password_existing:
+          type: string
+          description: Password verification for existing users
+
+    AcceptAppointmentInvitationResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [user, token, is_new_user]
+          properties:
+            user:
+              type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+            token:
+              type: string
+              description: Auth token for immediate login
+            is_new_user:
+              type: boolean
+
+    PlanAppointmentMealsWithAiRequest:
+      type: object
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+          maxLength: 2000
+          description: |
+            Natural language prompt describing what kind of meals to plan.
+            E.g. "Plan a 3-course dinner for 8 people" or "Suggest kid-friendly lunch ideas"
+
+    AiMealPlanSuggestionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          properties:
+            name:
+              type: string
+              description: Suggested name for the meal plan
+            notes:
+              type: string
+              nullable: true
+            meals:
+              type: array
+              items:
+                type: object
+                required: [date, type, title]
+                properties:
+                  date:
+                    type: string
+                    format: date
+                  type:
+                    type: string
+                    enum: [breakfast, lunch, dinner, snack]
+                  title:
+                    type: string
+                  recipe:
+                    type: string
+                    nullable: true
+                  notes:
+                    type: string
+                    nullable: true
+            shopping_items:
+              type: array
+              items:
+                type: object
+                required: [name]
+                properties:
+                  name:
+                    type: string
+                  quantity:
+                    type: string
+                    nullable: true
+                  category:
+                    type: string
+                    nullable: true
+
+    # Calendar Subscriptions
+    CalendarSubscription:
+      type: object
+      required: [id, household_id, user_id, name, feed_url, is_active, is_holiday, sync_interval_minutes, event_count, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        household_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        feed_url:
+          type: string
+          format: uri
+        color:
+          type: string
+          nullable: true
+          description: "Hex color code (e.g. #FF5733)"
+        is_active:
+          type: boolean
+        is_holiday:
+          type: boolean
+          description: "Whether this is an auto-managed holiday subscription"
+        country_code:
+          type: string
+          nullable: true
+          description: "ISO 3166-1 alpha-2 country code for holiday subscriptions"
+        sync_interval_minutes:
+          type: integer
+        last_synced_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_successful_sync_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_sync_error:
+          type: string
+          nullable: true
+        event_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CalendarSubscriptionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/CalendarSubscription'
+
+    CreateCalendarSubscriptionRequest:
+      type: object
+      required: [name, feed_url]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        feed_url:
+          type: string
+          format: uri
+          maxLength: 2048
+        color:
+          type: string
+          nullable: true
+          pattern: '^#[0-9a-fA-F]{6}$'
+        sync_interval_minutes:
+          type: integer
+          minimum: 15
+          maximum: 1440
+          default: 60
+
+    UpdateCalendarSubscriptionRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        feed_url:
+          type: string
+          format: uri
+          maxLength: 2048
+        color:
+          type: string
+          nullable: true
+          pattern: '^#[0-9a-fA-F]{6}$'
+        sync_interval_minutes:
+          type: integer
+          minimum: 15
+          maximum: 1440
+        is_active:
+          type: boolean
+
+    # Holidays
+    AvailableHolidayCountry:
+      type: object
+      required: [code, name, selected]
+      properties:
+        code:
+          type: string
+          description: "ISO 3166-1 alpha-2 country code"
+        name:
+          type: string
+        selected:
+          type: boolean
+          description: "Whether the current user has selected this country"
+
+    SelectedHolidayCountry:
+      type: object
+      required: [country_code, country_name]
+      properties:
+        country_code:
+          type: string
+        country_name:
+          type: string
+        last_synced_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_sync_error:
+          type: string
+          nullable: true
+
+    UpdateHolidayCountriesRequest:
+      type: object
+      required: [country_codes]
+      properties:
+        country_codes:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            minLength: 2
+            maxLength: 2
+          description: "ISO 3166-1 alpha-2 country codes"
+
+    # Subscriptions
+    SubscriptionResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: string
+              format: uuid
+            household_id:
+              type: string
+              format: uuid
+            platform:
+              type: string
+              enum: [apple, google]
+            plan:
+              type: string
+              enum: [weekly, yearly]
+            status:
+              type: string
+              enum: [active, expired, cancelled, billing_retry, revoked]
+            product_id:
+              type: string
+            expires_at:
+              type: string
+              format: date-time
+              nullable: true
+            renewed_at:
+              type: string
+              format: date-time
+              nullable: true
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+
+    # Support Tickets
+    CreateSupportTicketRequest:
+      type: object
+      required: [subject, body]
+      properties:
+        subject:
+          type: string
+          maxLength: 255
+        body:
+          type: string
+          maxLength: 10000
+        priority:
+          type: string
+          enum: [low, medium, high]
+          default: medium
+        attachments:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/AttachmentInput'
+
+    SendTicketMessageRequest:
+      type: object
+      required: [body]
+      properties:
+        body:
+          type: string
+          maxLength: 10000
+        attachments:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/AttachmentInput'
+
+    AttachmentInput:
+      type: object
+      required: [storage_path, original_filename, mime_type]
+      properties:
+        storage_path:
+          type: string
+          maxLength: 500
+        original_filename:
+          type: string
+          maxLength: 255
+        mime_type:
+          type: string
+          maxLength: 255
+
+    SupportTicket:
+      type: object
+      required: [id, user_id, subject, status, priority, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        subject:
+          type: string
+        status:
+          type: string
+          enum: [open, awaiting_reply, resolved, closed]
+        priority:
+          type: string
+          enum: [low, medium, high]
+        closed_at:
+          type: string
+          format: date-time
+          nullable: true
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportTicketMessage'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SupportTicketMessage:
+      type: object
+      required: [id, user_id, body, is_admin_reply, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        user_name:
+          type: string
+          nullable: true
+        body:
+          type: string
+        is_admin_reply:
+          type: boolean
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportTicketMessageAttachment'
+        created_at:
+          type: string
+          format: date-time
+
+    SupportTicketMessageAttachment:
+      type: object
+      required: [id, original_filename, mime_type, url]
+      properties:
+        id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        mime_type:
+          type: string
+        url:
+          type: string
+          format: uri
+          description: Temporary signed URL (expires in 60 minutes)

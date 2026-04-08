@@ -1,0 +1,240 @@
+collection:
+  get:
+    tags: [Tasks]
+    summary: List tasks
+    operationId: listTasks
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: query
+        name: appointment_id
+        description: Filter tasks linked to a specific appointment
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum: [pending, in_progress, completed]
+      - in: query
+        name: priority
+        schema:
+          type: string
+          enum: [low, medium, high]
+      - in: query
+        name: due_from
+        description: Filter tasks with due_at on or after this date
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: due_to
+        description: Filter tasks with due_at on or before this date
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: due
+        description: "Use `today` to get incomplete tasks due today or earlier, sorted by most overdue first"
+        schema:
+          type: string
+          enum: [today]
+      - in: query
+        name: mine
+        description: "Set to `true` to return only tasks assigned to the authenticated user"
+        schema:
+          type: string
+          enum: ['true']
+      - in: query
+        name: include_completed
+        description: "By default, tasks completed more than 24 hours ago are excluded. Set to `true` to include all completed tasks."
+        schema:
+          type: string
+          enum: ['true']
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Task list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/TaskCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Tasks]
+    summary: Create task
+    operationId: createTask
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateTaskRequest'
+    responses:
+      '201':
+        description: Task created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/TaskResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  get:
+    tags: [Tasks]
+    summary: Show task
+    operationId: showTask
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/TaskId'
+    responses:
+      '200':
+        description: Task details
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/TaskResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  put:
+    tags: [Tasks]
+    summary: Update task
+    operationId: updateTask
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/TaskId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateTaskRequest'
+    responses:
+      '200':
+        description: Task updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/TaskResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Completed tasks cannot transition to another status
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+  delete:
+    tags: [Tasks]
+    summary: Delete task
+    operationId: deleteTask
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/TaskId'
+      - in: query
+        name: scope
+        description: "For recurring tasks: `this` (default), `this_and_future`, or `all`"
+        schema:
+          type: string
+          enum: [this, this_and_future, all]
+          default: this
+    responses:
+      '204':
+        description: Task deleted
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+complete:
+  post:
+    tags: [Tasks]
+    summary: Mark task as completed
+    description: "Marks the task as completed. For recurring tasks, a new pending occurrence is automatically created with the next due date."
+    operationId: completeTask
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/TaskId'
+    responses:
+      '200':
+        description: Task completed
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/TaskResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Task already completed
+
+start:
+  post:
+    tags: [Tasks]
+    summary: Mark task as in progress
+    description: "Marks the task as in_progress and records started_at on first start. Idempotent — calling repeatedly does not change started_at."
+    operationId: startTask
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/TaskId'
+    responses:
+      '200':
+        description: Task started
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/TaskResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Completed tasks cannot be started
+
+messages:
+  get:
+    tags: [Tasks]
+    summary: List task comments
+    description: "Returns the comment thread on a task, ordered oldest first. Both household members (including delegates) can read."
+    operationId: listTaskMessages
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/TaskId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Task comments
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/TaskMessageCollectionResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  post:
+    tags: [Tasks]
+    summary: Post a task comment
+    description: "Posts a progress update / comment on a task. Delegates are forbidden from writing."
+    operationId: storeTaskMessage
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/TaskId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/StoreTaskMessageRequest'
+    responses:
+      '201':
+        description: Comment created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/TaskMessageResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'

@@ -1,0 +1,115 @@
+plans:
+  get:
+    tags: [Subscriptions]
+    summary: List available subscription plans
+    operationId: listSubscriptionPlans
+    security: []
+    responses:
+      '200':
+        description: Available subscription plans with credits and product IDs
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: array
+                  items:
+                    type: object
+                    required: [plan, product_id, credits, interval, description]
+                    properties:
+                      plan:
+                        type: string
+                        enum: [weekly, yearly]
+                      product_id:
+                        type: string
+                        description: Apple/Google product identifier
+                        example: com.garaaai.weekly
+                      credits:
+                        type: integer
+                        description: Number of AI credits granted per billing cycle
+                        example: 400
+                      interval:
+                        type: string
+                        enum: [week, year]
+                        description: Billing interval
+                      description:
+                        type: string
+                        description: Human-readable plan description
+                        example: "400 AI credits every week"
+
+webhooks-apple:
+  post:
+    tags: [Subscriptions]
+    summary: Apple App Store Server Notification V2 webhook
+    operationId: appleWebhook
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [signedPayload]
+            properties:
+              signedPayload:
+                type: string
+                description: Apple-signed JWS payload containing the notification
+    responses:
+      '200':
+        description: Notification received
+      '403':
+        description: Invalid JWS signature
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+verify-purchase:
+  post:
+    tags: [Subscriptions]
+    summary: Verify in-app purchase and activate subscription
+    operationId: verifyPurchase
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [signed_transaction_info, platform]
+            properties:
+              signed_transaction_info:
+                type: string
+                description: Platform-signed transaction payload
+              platform:
+                type: string
+                enum: [apple, google]
+    responses:
+      '201':
+        description: Subscription activated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/SubscriptionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+show:
+  get:
+    tags: [Subscriptions]
+    summary: Get household subscription status
+    operationId: showSubscription
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    responses:
+      '200':
+        description: Subscription details (null if no subscription)
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/SubscriptionResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

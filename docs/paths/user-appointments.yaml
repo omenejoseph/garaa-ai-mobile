@@ -1,0 +1,31 @@
+collection:
+  get:
+    tags: [Cross-Household]
+    summary: List appointments across all user's households
+    operationId: listUserAppointments
+    description: |
+      Returns appointments from all households the user belongs to, plus appointments
+      shared by connected households. Shows shared appointments and those created by
+      the user. Each appointment includes household_name and is_from_connection flag.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+      - in: query
+        name: from
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: to
+        schema:
+          type: string
+          format: date-time
+    responses:
+      '200':
+        description: Cross-household appointment list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/CrossHouseholdAppointmentCollectionResponse'
+      '401':
+        $ref: '../household-ai-v1.yaml#/components/responses/UnauthorizedError'

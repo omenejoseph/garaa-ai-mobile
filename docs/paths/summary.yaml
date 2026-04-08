@@ -1,0 +1,16 @@
+daily:
+  get:
+    tags: [Summary]
+    summary: Get daily productivity summary
+    operationId: dailySummary
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    responses:
+      '200':
+        description: Daily summary
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/DailySummaryResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'

@@ -1,0 +1,321 @@
+onboarding:
+  patch:
+    tags: [User Settings]
+    summary: Update onboarding progress
+    operationId: updateOnboarding
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              onboarding_step:
+                type: integer
+                minimum: 0
+                description: Current onboarding step
+              onboarding_completed:
+                type: boolean
+                description: Mark onboarding as completed
+    responses:
+      '200':
+        description: Onboarding updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/UserResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+ai-credits:
+  get:
+    tags: [User Settings]
+    summary: Get AI credit balance
+    operationId: getAiCredits
+    responses:
+      '200':
+        description: AI credit balance
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [ai_credits]
+                  properties:
+                    ai_credits:
+                      type: integer
+                      description: Number of AI credits available
+                      example: 100
+
+profile:
+  get:
+    tags: [User Settings]
+    summary: Get user profile
+    operationId: showProfile
+    responses:
+      '200':
+        description: User profile
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/UserResponse'
+  patch:
+    tags: [User Settings]
+    summary: Update user profile
+    operationId: updateProfile
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateProfileRequest'
+    responses:
+      '200':
+        description: Profile updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/UserResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+notification-preferences:
+  get:
+    tags: [User Settings]
+    summary: Get notification preferences
+    operationId: showNotificationPreferences
+    responses:
+      '200':
+        description: Notification preferences
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/NotificationPreference'
+  patch:
+    tags: [User Settings]
+    summary: Update notification preferences
+    operationId: updateNotificationPreferences
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateNotificationPreferenceRequest'
+    responses:
+      '200':
+        description: Updated
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/NotificationPreference'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+notifications:
+  get:
+    tags: [User Settings]
+    summary: List notifications
+    operationId: listNotifications
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Notification list
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data, meta]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/Notification'
+                meta:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/PaginationMeta'
+  delete:
+    tags: [User Settings]
+    summary: Delete all notifications
+    operationId: deleteAllNotifications
+    responses:
+      '204':
+        description: All notifications deleted
+
+notification-stats:
+  get:
+    tags: [User Settings]
+    summary: Get notification stats
+    operationId: notificationStats
+    responses:
+      '200':
+        description: Notification counts
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [total, unread, read]
+                  properties:
+                    total:
+                      type: integer
+                      example: 10
+                    unread:
+                      type: integer
+                      example: 3
+                    read:
+                      type: integer
+                      example: 7
+
+notification-read-all:
+  post:
+    tags: [User Settings]
+    summary: Mark all notifications as read
+    operationId: markAllNotificationsRead
+    responses:
+      '204':
+        description: All notifications marked as read
+
+notification-read:
+  patch:
+    tags: [User Settings]
+    summary: Mark notification as read
+    operationId: markNotificationRead
+    parameters:
+      - in: path
+        name: notificationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '200':
+        description: Notification marked as read
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/Notification'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+notification-delete:
+  delete:
+    tags: [User Settings]
+    summary: Delete a notification
+    operationId: deleteNotification
+    parameters:
+      - in: path
+        name: notificationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '204':
+        description: Notification deleted
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+request-export-data:
+  post:
+    tags: [User Settings]
+    summary: Request data export
+    operationId: requestExportData
+    responses:
+      '202':
+        description: Export request accepted
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/DataRequest'
+
+request-delete-account:
+  post:
+    tags: [User Settings]
+    summary: Request account deletion
+    operationId: requestDeleteAccount
+    responses:
+      '202':
+        description: Deletion request accepted
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/DataRequest'
+      '409':
+        description: User owns households that must be transferred first
+
+requests:
+  get:
+    tags: [User Settings]
+    summary: List data requests
+    operationId: listDataRequests
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Data request list
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data, meta]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/DataRequest'
+                meta:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/PaginationMeta'
+
+request-show:
+  get:
+    tags: [User Settings]
+    summary: Show data request
+    operationId: showDataRequest
+    parameters:
+      - in: path
+        name: dataRequestId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '200':
+        description: Data request details
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  $ref: '../household-ai-v1.yaml#/components/schemas/DataRequest'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

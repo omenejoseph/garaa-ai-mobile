@@ -1,0 +1,58 @@
+accept:
+  post:
+    tags: [Invitations]
+    summary: Accept invitation via token (public)
+    operationId: acceptInvitationByToken
+    security: []
+    description: |
+      Accepts a household invitation using the token from the email/SMS/share link.
+      Works for both new and existing users:
+
+      **Email/SMS invitations (new users)**: Provide token + password + password_confirmation.
+      Creates the user account from the invitation data (name, email/phone) and the household
+      membership in one step. No personal household is created.
+
+      **Email/SMS invitations (existing users)**: Provide token + password (their existing
+      password for authentication). Validates credentials and creates the household membership.
+
+      **Link-based invitations (new users)**: Provide token + email + password + optional phone.
+      The email is required since the invitation has no contact info. Creates the user account
+      and household membership.
+
+      **Link-based invitations (existing users)**: Provide token + email + password. The email
+      is used to find the existing user, and the password is verified.
+
+      All paths return the user object and an auth token for immediate login.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/AcceptInvitationByTokenRequest'
+    responses:
+      '201':
+        description: Invitation accepted, user authenticated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AuthResponse'
+      '401':
+        description: Invalid credentials (existing user, wrong password)
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '404':
+        description: Invitation token not found
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '409':
+        description: Invitation already accepted, rejected, or expired
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'

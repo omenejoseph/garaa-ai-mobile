@@ -1,0 +1,184 @@
+register:
+  post:
+    tags: [Auth]
+    summary: Register a new user
+    operationId: register
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/RegisterRequest'
+    responses:
+      '201':
+        description: User registered
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AuthResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+login:
+  post:
+    tags: [Auth]
+    summary: Authenticate an existing user
+    operationId: login
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/LoginRequest'
+    responses:
+      '200':
+        description: Authenticated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AuthResponse'
+      '401':
+        description: Invalid credentials
+
+social:
+  post:
+    tags: [Auth]
+    summary: Authenticate via social provider
+    operationId: socialLogin
+    security: []
+    description: |
+      Authenticates a user via a social provider (Google or Apple).
+      The mobile app handles the OAuth flow and sends the provider's access token.
+      If no account exists, a new user and household are created automatically.
+      If an account with the same email exists, the social provider is linked to it.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/SocialLoginRequest'
+    responses:
+      '200':
+        description: Authenticated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AuthResponse'
+      '401':
+        description: Social authentication failed (invalid token)
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+forgot-password:
+  post:
+    tags: [Auth]
+    summary: Request a password reset link
+    operationId: forgotPassword
+    security: []
+    description: |
+      Sends a password reset email with a shortened URL that deep links to the mobile app.
+      Always returns 200 regardless of whether the email exists (prevents email enumeration).
+      Rate-limited to 5 requests per minute.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/ForgotPasswordRequest'
+    responses:
+      '200':
+        description: Password reset email sent (if account exists)
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/MessageResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+      '429':
+        description: Too many requests
+
+reset-password:
+  post:
+    tags: [Auth]
+    summary: Reset password using token
+    operationId: resetPassword
+    security: []
+    description: |
+      Resets the user's password using a valid token from the password reset email.
+      Revokes all existing sessions and returns a new auth token.
+      Rate-limited to 5 requests per minute.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/ResetPasswordRequest'
+    responses:
+      '200':
+        description: Password reset successful
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AuthResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+      '429':
+        description: Too many requests
+
+firebase-token:
+  post:
+    tags: [Auth]
+    summary: Refresh Firebase custom token
+    operationId: refreshFirebaseToken
+    description: |
+      Returns a fresh Firebase custom token for the authenticated user.
+      Use this if the Firebase auth session has been invalidated and
+      the client needs to re-authenticate with Firebase.
+    responses:
+      '200':
+        description: Firebase token refreshed
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [firebase_token]
+                  properties:
+                    firebase_token:
+                      type: string
+                      nullable: true
+                      description: Firebase custom token for signInWithCustomToken()
+      '401':
+        description: Unauthenticated
+
+email-resend:
+  post:
+    tags: [Auth]
+    summary: Resend email verification notification
+    operationId: resendEmailVerification
+    description: |
+      Resends the email verification notification to the authenticated user.
+      Rate-limited to 6 requests per minute.
+    responses:
+      '200':
+        description: Verification email sent or already verified
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data:
+                  type: object
+                  properties:
+                    message:
+                      type: string
+                      example: Verification email sent.
+      '401':
+        description: Unauthenticated
+      '429':
+        description: Too many requests

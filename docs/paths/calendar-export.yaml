@@ -1,0 +1,100 @@
+download-appointment:
+  get:
+    tags: [Calendar Export]
+    summary: Download appointment as ICS file
+    operationId: downloadAppointmentIcs
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    responses:
+      '200':
+        description: ICS file download
+        content:
+          text/calendar:
+            schema:
+              type: string
+        headers:
+          Content-Disposition:
+            schema:
+              type: string
+              example: 'attachment; filename="appointment.ics"'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+feed-url:
+  get:
+    tags: [Calendar Export]
+    summary: Get subscribable calendar feed URL
+    operationId: getCalendarFeedUrl
+    description: Returns a token-authenticated ICS feed URL for this household that external calendar apps can subscribe to.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    responses:
+      '200':
+        description: Feed URL
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [feed_url]
+                  properties:
+                    feed_url:
+                      type: string
+                      format: uri
+                      description: Subscribable ICS feed URL
+
+regenerate-token:
+  post:
+    tags: [Calendar Export]
+    summary: Regenerate calendar feed token
+    operationId: regenerateCalendarFeedToken
+    description: Generates a new feed token, invalidating the previous feed URL.
+    responses:
+      '200':
+        description: New token generated
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [calendar_feed_token]
+                  properties:
+                    calendar_feed_token:
+                      type: string
+
+feed:
+  get:
+    tags: [Calendar Export]
+    summary: Public ICS calendar feed
+    operationId: calendarFeed
+    description: Token-authenticated endpoint for external calendar apps. No bearer auth needed.
+    security: []
+    parameters:
+      - in: path
+        name: token
+        required: true
+        schema:
+          type: string
+        description: User's calendar feed token
+      - in: path
+        name: householdId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '200':
+        description: ICS calendar feed
+        content:
+          text/calendar:
+            schema:
+              type: string
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'

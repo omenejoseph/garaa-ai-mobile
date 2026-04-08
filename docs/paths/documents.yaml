@@ -1,0 +1,175 @@
+collection:
+  get:
+    tags: [Documents]
+    summary: List documents
+    operationId: listDocuments
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Document list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/DocumentCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Documents]
+    summary: Upload document
+    operationId: uploadDocument
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateDocumentRequest'
+    responses:
+      '202':
+        description: Document accepted for processing
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/DocumentResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+search:
+  get:
+    tags: [Documents]
+    summary: Search documents
+    operationId: searchDocuments
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: query
+        name: q
+        schema:
+          type: string
+        description: Search by title or filename
+      - in: query
+        name: type
+        schema:
+          type: string
+        description: Filter by document_type
+      - in: query
+        name: extraction_status
+        schema:
+          type: string
+          enum: [pending, processing, completed, failed]
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Search results
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/DocumentCollectionResponse'
+
+item:
+  get:
+    tags: [Documents]
+    summary: Show document
+    operationId: showDocument
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/DocumentId'
+    responses:
+      '200':
+        description: Document details
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/DocumentResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  delete:
+    tags: [Documents]
+    summary: Delete document
+    operationId: deleteDocument
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/DocumentId'
+    responses:
+      '204':
+        description: Document deleted
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+download:
+  get:
+    tags: [Documents]
+    summary: Get document download URL
+    operationId: downloadDocument
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/DocumentId'
+    responses:
+      '200':
+        description: Temporary download URL
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/DownloadUrlResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+automation-preview:
+  post:
+    tags: [Documents]
+    summary: Preview automation suggestions
+    operationId: previewDocumentAutomation
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/DocumentId'
+    responses:
+      '200':
+        description: Automation suggestions
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AutomationPreviewResponse'
+      '402':
+        $ref: '../household-ai-v1.yaml#/components/responses/InsufficientCreditsError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Document extraction not completed
+
+automation-apply:
+  post:
+    tags: [Documents]
+    summary: Apply automation suggestions
+    operationId: applyDocumentAutomation
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/DocumentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/ApplyAutomationRequest'
+    responses:
+      '201':
+        description: Automation applied
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AutomationApplyResponse'
+      '402':
+        $ref: '../household-ai-v1.yaml#/components/responses/InsufficientCreditsError'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Document extraction not completed
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'

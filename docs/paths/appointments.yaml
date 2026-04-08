@@ -1,0 +1,748 @@
+collection:
+  get:
+    tags: [Appointments]
+    summary: List appointments
+    operationId: listAppointments
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: query
+        name: from
+        description: Filter appointments starting on or after this datetime (ISO 8601 or date string)
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: to
+        description: Filter appointments starting on or before this datetime (ISO 8601 or date string)
+        schema:
+          type: string
+          format: date-time
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Appointment list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentCollectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+  post:
+    tags: [Appointments]
+    summary: Create appointment
+    operationId: createAppointment
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateAppointmentRequest'
+    responses:
+      '201':
+        description: Appointment created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+item:
+  get:
+    tags: [Appointments]
+    summary: Show appointment
+    operationId: showAppointment
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    responses:
+      '200':
+        description: Appointment details
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  put:
+    tags: [Appointments]
+    summary: Update appointment
+    operationId: updateAppointment
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateAppointmentRequest'
+    responses:
+      '200':
+        description: Appointment updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+  delete:
+    tags: [Appointments]
+    summary: Delete appointment
+    operationId: deleteAppointment
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+      - in: query
+        name: scope
+        description: "For recurring appointments: `this` (default), `this_and_future`, or `all`"
+        schema:
+          type: string
+          enum: [this, this_and_future, all]
+          default: this
+    responses:
+      '204':
+        description: Appointment deleted
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+appointment-tasks:
+  get:
+    tags: [Appointments]
+    summary: List tasks for appointment
+    operationId: listAppointmentTasks
+    description: Returns all tasks linked to this appointment.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    responses:
+      '200':
+        description: Task list
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/Task'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+attach-tasks:
+  post:
+    tags: [Appointments]
+    summary: Attach tasks to appointment
+    operationId: attachTasksToAppointment
+    description: |
+      Links existing tasks to an appointment. Tasks must belong to the same household.
+      Idempotent — already-attached tasks are ignored. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/AttachDetachTasksRequest'
+    responses:
+      '200':
+        description: Tasks attached
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+detach-tasks:
+  post:
+    tags: [Appointments]
+    summary: Detach tasks from appointment
+    operationId: detachTasksFromAppointment
+    description: Unlinks tasks from an appointment. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/AttachDetachTasksRequest'
+    responses:
+      '200':
+        description: Tasks detached
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+invitable-people:
+  get:
+    tags: [Appointments]
+    summary: List invitable people
+    operationId: listInvitablePeople
+    description: |
+      Returns a paginated list of users who can be invited to an appointment.
+      Combines two sources in a single query:
+      - **connection** — users from connected households (shown first)
+      - **past_participant** — users previously added to this household's appointments
+
+      Users who appear in both sources are deduplicated and shown as `connection`.
+      The current user is always excluded. Supports search by name or username.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - in: query
+        name: search
+        description: Filter by name or username (partial match)
+        schema:
+          type: string
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Paginated list of invitable users
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/InvitablePeopleResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+
+messages:
+  get:
+    tags: [Appointments]
+    summary: List appointment messages
+    operationId: listAppointmentMessages
+    description: Returns paginated messages for an appointment, ordered by creation time.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/Page'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/PerPage'
+    responses:
+      '200':
+        description: Message list
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentMessageCollectionResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  post:
+    tags: [Appointments]
+    summary: Send appointment message
+    operationId: sendAppointmentMessage
+    description: |
+      Sends a message in an appointment thread. Notifies all other participants
+      and household members. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/SendAppointmentMessageRequest'
+    responses:
+      '201':
+        description: Message sent
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentMessageResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+participants:
+  get:
+    tags: [Appointments]
+    summary: List appointment participants
+    operationId: listAppointmentParticipants
+    description: Returns all individual user participants for an appointment.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    responses:
+      '200':
+        description: Participant list
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentParticipant'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+invite-user:
+  post:
+    tags: [Appointments]
+    summary: Invite existing user to appointment
+    operationId: inviteUserToAppointment
+    description: |
+      Invites an existing app user to an appointment. Creates a pending participant
+      record. The user receives in-app, email, and push notifications and must
+      accept or decline. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/InviteUserToAppointmentRequest'
+    responses:
+      '201':
+        description: User invited
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentParticipantResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: User is already a participant
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+invite-non-user:
+  post:
+    tags: [Appointments]
+    summary: Invite non-app user to appointment
+    operationId: inviteNonUserToAppointment
+    description: |
+      Invites someone who doesn't have an account yet. Sends an email or SMS
+      with a link to join the app and accept the appointment. On acceptance,
+      a new user account and household are created, and they're automatically
+      added as a participant. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/InviteNonUserToAppointmentRequest'
+    responses:
+      '201':
+        description: Invitation sent
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentInvitationResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+invite-connection:
+  post:
+    tags: [Appointments]
+    summary: Invite connected household to appointment
+    operationId: inviteConnectionToAppointment
+    description: |
+      Shares an appointment with a connected household. Creates an appointment
+      connection share. Notifies all members of the connected household.
+      Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/InviteConnectionToAppointmentRequest'
+    responses:
+      '200':
+        description: Connection invited
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '409':
+        description: Connection already invited or not accepted
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+respond:
+  post:
+    tags: [Appointments]
+    summary: Accept or decline appointment invitation
+    operationId: respondToAppointmentParticipation
+    description: |
+      The authenticated user accepts or declines their appointment participation.
+      Notifies the appointment creator of the response. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/RespondToAppointmentParticipationRequest'
+    responses:
+      '200':
+        description: Response recorded
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentParticipantResponse'
+      '404':
+        description: User is not a participant of this appointment
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+appointment-meal-plans:
+  get:
+    tags: [Appointments]
+    summary: List appointment meal plans
+    operationId: listAppointmentMealPlans
+    description: Returns all meal plans tied to an appointment with nested meals.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    responses:
+      '200':
+        description: Meal plan list
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/MealPlan'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  post:
+    tags: [Appointments]
+    summary: Create meal plan for appointment
+    operationId: createAppointmentMealPlan
+    description: |
+      Creates a meal plan tied to an appointment. Uses the same meal plan
+      structure as regular meal plans. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/CreateMealPlanRequest'
+    responses:
+      '201':
+        description: Meal plan created
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/MealPlanResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+ai-meal-plan:
+  post:
+    tags: [Appointments]
+    summary: AI-powered meal planning for appointment
+    operationId: planAppointmentMealsWithAi
+    description: |
+      Uses AI to generate meal plan suggestions for an appointment. Gathers dietary
+      preferences from all participants and household members to ensure meals
+      accommodate everyone. Returns structured data to create a meal plan.
+      Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/PlanAppointmentMealsWithAiRequest'
+    responses:
+      '200':
+        description: AI-generated meal plan suggestions
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AiMealPlanSuggestionResponse'
+      '402':
+        $ref: '../household-ai-v1.yaml#/components/responses/InsufficientCreditsError'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+accept-invitation:
+  post:
+    tags: [Appointments]
+    summary: Accept appointment invitation by token
+    operationId: acceptAppointmentInvitationByToken
+    security: []
+    description: |
+      Accepts an appointment invitation using a token (from email/SMS link).
+      For existing users, validates password. For new users, creates an account
+      and a personal household. In both cases, the user is added as a participant
+      with accepted status. Returns auth token for immediate login.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/AcceptAppointmentInvitationRequest'
+    responses:
+      '200':
+        description: Invitation accepted
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AcceptAppointmentInvitationResponse'
+      '404':
+        description: Invitation not found
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '409':
+        description: Invitation already used or expired
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+attach-contacts:
+  post:
+    tags: [Appointments]
+    summary: Attach contacts to appointment
+    operationId: attachContactsToAppointment
+    description: |
+      Attaches one or more contacts to an appointment (typically a keep-in-touch appointment).
+      Existing contacts are preserved (sync without detaching). Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [contact_ids]
+            properties:
+              contact_ids:
+                type: array
+                minItems: 1
+                items:
+                  type: string
+                  format: uuid
+    responses:
+      '200':
+        description: Contacts attached
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+detach-contacts:
+  post:
+    tags: [Appointments]
+    summary: Detach contacts from appointment
+    operationId: detachContactsFromAppointment
+    description: |
+      Removes one or more contacts from an appointment. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [contact_ids]
+            properties:
+              contact_ids:
+                type: array
+                minItems: 1
+                items:
+                  type: string
+                  format: uuid
+    responses:
+      '200':
+        description: Contacts detached
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
+mark-contact-reached:
+  post:
+    tags: [Appointments]
+    summary: Mark contact as reached
+    operationId: markContactReached
+    description: |
+      Marks a contact as reached (done) on an appointment. Updates the pivot's
+      contacted_at and the contact's last_contacted_at. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ContactId'
+    responses:
+      '200':
+        description: Contact marked as reached
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  delete:
+    tags: [Appointments]
+    summary: Unmark contact as reached
+    operationId: unmarkContactReached
+    description: |
+      Clears the reached status for a contact on an appointment. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/ContactId'
+    responses:
+      '200':
+        description: Contact unmarked
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+reminder-settings:
+  get:
+    tags: [Appointments]
+    summary: Get reminder settings for appointment
+    operationId: getAppointmentReminderSettings
+    description: |
+      Returns the authenticated user's reminder schedule for this appointment.
+      If a per-appointment override exists, returns it with is_custom: true.
+      Otherwise returns the user's global default intervals with is_custom: false.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    responses:
+      '200':
+        description: Reminder settings
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentReminderSettingsResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+  put:
+    tags: [Appointments]
+    summary: Update reminder settings for appointment
+    operationId: updateAppointmentReminderSettings
+    description: |
+      Sets per-appointment custom reminder intervals for the authenticated user,
+      overriding the global notification preferences for this appointment only.
+      An empty array opts the user out of all reminders for this appointment
+      (including the start notification). Re-syncs reminder records immediately.
+      An "event starting" reminder (minutes_before = 0) is always added to the
+      schedule unless the user opts out via an empty array.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateAppointmentReminderSettingsRequest'
+    responses:
+      '200':
+        description: Reminder settings updated
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentReminderSettingsResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+  delete:
+    tags: [Appointments]
+    summary: Reset reminder settings to default
+    operationId: deleteAppointmentReminderSettings
+    description: |
+      Removes the per-appointment reminder override, causing the user to fall
+      back to their global default reminder intervals.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+    responses:
+      '204':
+        description: Override removed
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'

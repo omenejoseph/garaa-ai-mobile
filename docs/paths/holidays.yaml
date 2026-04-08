@@ -1,0 +1,74 @@
+available-countries:
+  get:
+    tags: [Holidays]
+    summary: List available holiday countries
+    operationId: listAvailableHolidayCountries
+    description: Returns all supported countries with their selection status for the current user.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    responses:
+      '200':
+        description: Available countries
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/AvailableHolidayCountry'
+
+selected-countries:
+  get:
+    tags: [Holidays]
+    summary: List user's selected holiday countries
+    operationId: listSelectedHolidayCountries
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    responses:
+      '200':
+        description: Selected countries with sync status
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: '../household-ai-v1.yaml#/components/schemas/SelectedHolidayCountry'
+  put:
+    tags: [Holidays]
+    summary: Update selected holiday countries
+    operationId: updateSelectedHolidayCountries
+    description: |
+      Idempotent endpoint. Pass the full list of desired country codes.
+      Countries added will create holiday calendar subscriptions and trigger an initial sync.
+      Countries removed will delete their subscriptions and imported holiday appointments.
+      Maximum 10 countries per user.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../household-ai-v1.yaml#/components/schemas/UpdateHolidayCountriesRequest'
+    responses:
+      '200':
+        description: Holiday countries updated
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data:
+                  type: object
+                  properties:
+                    message:
+                      type: string
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
