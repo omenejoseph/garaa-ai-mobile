@@ -2,7 +2,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useHeaderHeight } from '@react-navigation/elements';
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,16 +14,20 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/src/auth/auth-context';
-import { Card, SectionTitle } from '@/src/design-system/components';
+import { AssigneePicker } from '@/src/components/AssigneePicker';
+import { MentionMessageComposer } from '@/src/components/MentionMessageComposer';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
 import { ApiError } from '@/src/services/api';
+import {
+  listAppointmentParticipants,
+  type AppointmentParticipantRecord,
+} from '@/src/services/appointment-collaboration-api';
 import {
   listHouseholdMembers,
   listHouseholdMembersDetailed,
@@ -37,10 +41,14 @@ import {
   listTaskMessages,
   startTask,
   storeTaskMessage,
+  updateTask,
   type TaskMessageRecord,
   type TaskRecord,
 } from '@/src/services/tasks-api';
+import { navigateBackOrReplace } from '@/src/navigation/navigate-back-or-replace';
 import { formatRecurrenceDays, type RecurrenceScope } from '@/src/utils/recurrence';
+import { buildMentionCandidatesFromHouseholdMembers, extractMentionUserIds } from '@/src/utils/message-mentions';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 function canWrite(members: HouseholdMember[], userId: string | undefined): boolean {
   if (!userId) return false;
@@ -92,6 +100,52 @@ function statusLabel(status: TaskRecord['status']): string {
   return 'Pending';
 }
 
+function priorityIconName(p: TaskRecord['priority']): 'priority-high' | 'drag-handle' | 'south' {
+  if (p === 'high') return 'priority-high';
+  if (p === 'low') return 'south';
+  return 'drag-handle';
+}
+
+function participantMatchesHouseholdMember(p: AppointmentParticipantRecord, hm: HouseholdMember): boolean {
+  if (p.status === 'declined') return false;
+  const u = p.user;
+  if (!u) return false;
+  if (u.id && u.id === hm.userId) return true;
+  const em = u.email?.trim().toLowerCase();
+  const hmEm = hm.user.email?.trim().toLowerCase();
+  if (em && hmEm && em === hmEm) return true;
+  return false;
+}
+
+/** Puts appointment participants (who are household members) first; everyone else after. */
+function orderAssigneesWithAppointmentParticipants(
+  members: MemberOption[],
+  detailedMembers: HouseholdMember[],
+  participants: AppointmentParticipantRecord[]
+): MemberOption[] {
+  if (!participants.length) return members;
+
+  const seen = new Set<string>();
+  const ordered: MemberOption[] = [];
+
+  for (const hm of detailedMembers) {
+    const isParticipant = participants.some((p) => participantMatchesHouseholdMember(p, hm));
+    if (!isParticipant) continue;
+    const mo = members.find((m) => m.membershipId === hm.id);
+    if (mo && !seen.has(mo.membershipId)) {
+      ordered.push(mo);
+      seen.add(mo.membershipId);
+    }
+  }
+  for (const m of members) {
+    if (!seen.has(m.membershipId)) {
+      ordered.push(m);
+      seen.add(m.membershipId);
+    }
+  }
+  return ordered;
+}
+
 export default function TaskDetailScreen() {
   const theme = useAppTheme();
   const styles = makeStyles(theme);
@@ -99,12 +153,24 @@ export default function TaskDetailScreen() {
   const navigation = useNavigation();
   const headerHeight = useHeaderHeight();
   const insets = useSafeAreaInsets();
-  const { id, tab: tabParam } = useLocalSearchParams<{ id: string; tab?: string }>();
+  const { id, tab: tabParam, appointmentId: appointmentIdParam } = useLocalSearchParams<{
+    id: string;
+    tab?: string;
+    appointmentId?: string | string[];
+  }>();
+  const appointmentIdFromRoute = useMemo(() => {
+    if (appointmentIdParam == null) return undefined;
+    const raw = Array.isArray(appointmentIdParam) ? appointmentIdParam[0] : appointmentIdParam;
+    const t = raw?.trim();
+    return t || undefined;
+  }, [appointmentIdParam]);
+
   const { householdId, user } = useAuth();
 
   const [task, setTask] = useState<TaskRecord | null>(null);
   const [members, setMembers] = useState<MemberOption[]>([]);
   const [detailedMembers, setDetailedMembers] = useState<HouseholdMember[]>([]);
+  const [appointmentParticipants, setAppointmentParticipants] = useState<AppointmentParticipantRecord[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -115,23 +181,40 @@ export default function TaskDetailScreen() {
   const [starting, setStarting] = useState(false);
   const [isCompleting, setIsCompleting] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [savingAssignee, setSavingAssignee] = useState(false);
 
   const writer = useMemo(() => canWrite(detailedMembers, user?.id), [detailedMembers, user?.id]);
 
+  const taskMentionCandidates = useMemo(
+    () => buildMentionCandidatesFromHouseholdMembers(detailedMembers, user?.id),
+    [detailedMembers, user?.id]
+  );
+
   const openCommentsFromNav = tabParam === 'messages';
+
+  const taskIdRef = useRef(id);
+  taskIdRef.current = typeof id === 'string' ? id : '';
+  const mainReq = useRequestGeneration();
+  const msgReq = useRequestGeneration();
 
   const refreshMessages = useCallback(async () => {
     if (!id || typeof id !== 'string') return;
+    const tid = id;
+    const gen = msgReq.next();
     setLoadingMessages(true);
     try {
-      const { messages: m } = await listTaskMessages(id, { perPage: 50 });
+      const { messages: m } = await listTaskMessages(tid, { perPage: 50 });
+      if (!msgReq.isCurrent(gen) || taskIdRef.current !== tid) return;
       setMessages(m);
     } catch {
+      if (!msgReq.isCurrent(gen) || taskIdRef.current !== tid) return;
       setMessages([]);
     } finally {
-      setLoadingMessages(false);
+      if (msgReq.isCurrent(gen) && taskIdRef.current === tid) {
+        setLoadingMessages(false);
+      }
     }
-  }, [id]);
+  }, [id, msgReq]);
 
   const refresh = useCallback(
     async (opts?: { soft?: boolean }) => {
@@ -141,31 +224,52 @@ export default function TaskDetailScreen() {
         setTask(null);
         return;
       }
+      const targetId = id;
+      const gen = mainReq.next();
       const soft = opts?.soft ?? false;
       if (!soft) {
         setIsLoading(true);
       }
-      setLoadError(null);
+      if (mainReq.isCurrent(gen)) {
+        setLoadError(null);
+      }
       try {
         const [nextTask, memberRows, detailRows] = await Promise.all([
-          getTask(id),
+          getTask(targetId),
           householdId ? listHouseholdMembers(householdId) : Promise.resolve([] as MemberOption[]),
           householdId ? listHouseholdMembersDetailed(householdId) : Promise.resolve([] as HouseholdMember[]),
         ]);
+        if (!mainReq.isCurrent(gen) || taskIdRef.current !== targetId) return;
         setTask(nextTask);
         setMembers(memberRows);
         setDetailedMembers(detailRows);
+
+        if (appointmentIdFromRoute) {
+          try {
+            const rows = await listAppointmentParticipants(appointmentIdFromRoute);
+            if (!mainReq.isCurrent(gen) || taskIdRef.current !== targetId) return;
+            setAppointmentParticipants(rows);
+          } catch {
+            if (!mainReq.isCurrent(gen) || taskIdRef.current !== targetId) return;
+            setAppointmentParticipants([]);
+          }
+        } else {
+          setAppointmentParticipants([]);
+        }
+
         await refreshMessages();
       } catch (e) {
+        if (!mainReq.isCurrent(gen) || taskIdRef.current !== targetId) return;
         setTask(null);
+        setAppointmentParticipants([]);
         setLoadError(e instanceof Error ? e.message : 'Could not load task.');
       } finally {
-        if (!soft) {
+        if (!soft && mainReq.isCurrent(gen) && taskIdRef.current === targetId) {
           setIsLoading(false);
         }
       }
     },
-    [id, householdId, refreshMessages]
+    [id, householdId, refreshMessages, appointmentIdFromRoute, mainReq]
   );
 
   useFocusEffect(
@@ -174,34 +278,62 @@ export default function TaskDetailScreen() {
     }, [refresh])
   );
 
-  useLayoutEffect(() => {
-    const title = task?.title ? (task.title.length > 42 ? `${task.title.slice(0, 40)}…` : task.title) : 'Task';
-    navigation.setOptions({ title });
-  }, [navigation, task?.title]);
-
   const assigneeLabel = task ? resolveAssigneeLabel(task, members) : null;
+  const assigneePickerMembers = useMemo(
+    () => orderAssigneesWithAppointmentParticipants(members, detailedMembers, appointmentParticipants),
+    [members, detailedMembers, appointmentParticipants]
+  );
   const overdue =
     task &&
     (task.status === 'pending' || task.status === 'in_progress') &&
     (task.overdueDays ?? 0) > 0;
 
-  async function onStart() {
-    if (!task || task.status !== 'pending' || !writer || starting) return;
-    try {
-      setStarting(true);
-      await startTask(task.id);
-      await refresh();
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        Alert.alert('Start task', 'This task cannot be started.');
-      } else if (e instanceof ApiError && e.status === 403) {
-        Alert.alert('Start task', 'Only owners and partners can start tasks.');
-      } else {
-        Alert.alert('Unable to start task', e instanceof Error ? e.message : 'Request failed.');
+  const onAssigneeChange = useCallback(
+    async (membershipId: string | null) => {
+      if (!task || !writer || savingAssignee || task.status === 'completed') return;
+      const current = task.assignedToMembershipId ?? null;
+      if (membershipId === current) return;
+      try {
+        setSavingAssignee(true);
+        await updateTask(task.id, { assignedToMembershipId: membershipId });
+        await refresh({ soft: true });
+      } catch (e) {
+        Alert.alert('Unable to update assignee', e instanceof Error ? e.message : 'Request failed.');
+      } finally {
+        setSavingAssignee(false);
       }
-    } finally {
-      setStarting(false);
-    }
+    },
+    [task, writer, savingAssignee, refresh]
+  );
+
+  function onStart() {
+    if (!task || task.status !== 'pending' || !writer || starting) return;
+
+    const startMessage = `Start “${task.title}”? Use this when the task will take a bit of time so others can see it’s in progress.`;
+
+    Alert.alert('Start task?', startMessage, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Start',
+        onPress: async () => {
+          try {
+            setStarting(true);
+            await startTask(task.id);
+            await refresh();
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 409) {
+              Alert.alert('Start task', 'This task cannot be started.');
+            } else if (e instanceof ApiError && e.status === 403) {
+              Alert.alert('Start task', 'Only owners and partners can start tasks.');
+            } else {
+              Alert.alert('Unable to start task', e instanceof Error ? e.message : 'Request failed.');
+            }
+          } finally {
+            setStarting(false);
+          }
+        },
+      },
+    ]);
   }
 
   async function onComplete() {
@@ -242,7 +374,8 @@ export default function TaskDetailScreen() {
     try {
       setPostingComment(true);
       Keyboard.dismiss();
-      await storeTaskMessage(id, body);
+      const mentionIds = extractMentionUserIds(body, taskMentionCandidates).filter((uid) => uid !== user?.id);
+      await storeTaskMessage(id, body, mentionIds.length ? mentionIds : undefined);
       setCommentDraft('');
       await refreshMessages();
     } catch (e) {
@@ -256,19 +389,19 @@ export default function TaskDetailScreen() {
     }
   }
 
-  function onEdit() {
-    if (!task) return;
+  const onEdit = useCallback(() => {
+    if (!task || task.status === 'completed') return;
     router.replace({ pathname: '/(tabs)/tasks', params: { focusTaskId: task.id } });
-  }
+  }, [task, router]);
 
-  function onDelete() {
-    if (!task || isDeleting) return;
+  const onDelete = useCallback(() => {
+    if (!task || isDeleting || task.status === 'completed') return;
 
     const runDelete = async (scope?: RecurrenceScope) => {
       try {
         setIsDeleting(true);
         await deleteTask(task.id, scope);
-        router.back();
+        navigateBackOrReplace(router, { navigation, fallback: '/(tabs)/tasks' });
       } catch (e) {
         Alert.alert('Unable to delete task', e instanceof Error ? e.message : 'Request failed.');
       } finally {
@@ -297,156 +430,208 @@ export default function TaskDetailScreen() {
           ]),
       },
     ]);
-  }
+  }, [task, isDeleting, router, navigation]);
+
+  useLayoutEffect(() => {
+    const title = task?.title ? (task.title.length > 42 ? `${task.title.slice(0, 40)}…` : task.title) : 'Task';
+    const showHeaderActions = Boolean(task && writer && task.status !== 'completed');
+    navigation.setOptions({
+      title,
+      headerRight: showHeaderActions
+        ? () => (
+            <View style={styles.headerActions}>
+              <Pressable
+                onPress={onEdit}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Edit task"
+                style={styles.headerIconBtn}>
+                <MaterialIcons name="edit" size={22} color={theme.textPrimary} />
+              </Pressable>
+              <Pressable
+                onPress={onDelete}
+                hitSlop={12}
+                disabled={isDeleting}
+                accessibilityRole="button"
+                accessibilityLabel="Delete task"
+                style={styles.headerIconBtn}>
+                <MaterialIcons
+                  name={isDeleting ? 'hourglass-empty' : 'delete-outline'}
+                  size={22}
+                  color={theme.danger}
+                />
+              </Pressable>
+            </View>
+          )
+        : undefined,
+    });
+  }, [navigation, task, writer, isDeleting, onEdit, onDelete, theme.danger, theme.textPrimary, styles]);
 
   const listHeader = useMemo(() => {
     if (!task) return null;
+    const priIconColor =
+      task.priority === 'high' ? '#FF6B6B' : task.priority === 'low' ? theme.textSecondary : '#FCD34D';
+
     return (
       <View style={styles.headerBlock}>
-        <Text style={styles.screenKicker}>Task</Text>
-        <Text style={styles.screenSubtitle}>
-          {statusLabel(task.status)}
-          {openCommentsFromNav ? ' · Updates' : ''}
-        </Text>
-
-        <Card>
-          <View style={styles.titleBlock}>
-            <View style={styles.statusRow}>
-              <Text style={[styles.taskTitle, task.status === 'completed' && styles.taskTitleCompleted]}>
-                {task.title}
-              </Text>
-              <View
-                style={[
-                  styles.statusBadge,
-                  task.status === 'in_progress' && styles.statusBadgeProgress,
-                  task.status === 'completed' && styles.statusBadgeDone,
-                ]}>
-                <Text
-                  style={[
-                    styles.statusBadgeText,
-                    task.status === 'in_progress' && styles.statusBadgeTextProgress,
-                    task.status === 'completed' && styles.statusBadgeTextDone,
-                  ]}>
-                  {statusLabel(task.status)}
-                </Text>
-              </View>
-            </View>
+        <View style={styles.hero}>
+          <View style={styles.heroTitleRow}>
+            {task.isPrivate ? (
+              <MaterialIcons name="lock-outline" size={18} color={theme.textSecondary} style={styles.heroLock} />
+            ) : null}
+            <Text style={[styles.heroTitle, task.status === 'completed' && styles.heroTitleDone]}>{task.title}</Text>
+          </View>
+          <View style={styles.statusLine}>
+            <View
+              style={[
+                styles.statusDot,
+                task.status === 'in_progress' && styles.statusDotProgress,
+                task.status === 'completed' && styles.statusDotDone,
+              ]}
+            />
+            <Text style={styles.statusLineText}>
+              {statusLabel(task.status)}
+              {openCommentsFromNav ? ' · Updates' : ''}
+            </Text>
             {overdue ? (
-              <View style={styles.overdueBadge}>
-                <Text style={styles.overdueBadgeText}>
-                  {task!.overdueDays === 1 ? '1d overdue' : `${task!.overdueDays}d overdue`}
-                </Text>
-              </View>
+              <Text style={styles.statusOverdue}>
+                {' '}
+                · {task.overdueDays === 1 ? '1d overdue' : `${task.overdueDays}d overdue`}
+              </Text>
             ) : null}
           </View>
-          {task.description?.trim() ? (
-            <>
-              <SectionTitle label="Description" />
-              <Text style={styles.bodyText}>{task.description.trim()}</Text>
-            </>
-          ) : null}
-          <SectionTitle label="Details" />
-          <View style={styles.detailGrid}>
-            <Text style={styles.detailLabel}>Due</Text>
-            <Text style={styles.detailValue}>
-              {task.dueAt ? formatDetailDate(task.dueAt) : 'No due date'}
-            </Text>
-            <Text style={styles.detailLabel}>Priority</Text>
+        </View>
+
+        {task.description?.trim() ? <Text style={styles.description}>{task.description.trim()}</Text> : null}
+
+        <View style={styles.metaList}>
+          <View style={styles.metaRow}>
+            <MaterialIcons name="event" size={18} color={theme.textSecondary} style={styles.metaIcon} />
+            <Text style={styles.metaValue}>{task.dueAt ? formatDetailDate(task.dueAt) : 'No due date'}</Text>
+          </View>
+          <View style={styles.metaRow}>
+            <MaterialIcons
+              name={priorityIconName(task.priority)}
+              size={18}
+              color={priIconColor}
+              style={styles.metaIcon}
+            />
             <Text
               style={[
-                styles.detailValue,
+                styles.metaValue,
                 task.priority === 'high' && styles.pHigh,
                 task.priority === 'medium' && styles.pMed,
               ]}>
               {task.priority}
             </Text>
-            <Text style={styles.detailLabel}>Assignee</Text>
-            <Text style={styles.detailValue}>{assigneeLabel ?? 'Unassigned'}</Text>
-            <Text style={styles.detailLabel}>Repeats</Text>
-            <Text style={styles.detailValue}>
-              {task.isRecurring ? formatRecurrenceDays(task.recurrenceDays) ?? 'Yes' : 'No'}
-            </Text>
-            {task.startedAt ? (
-              <>
-                <Text style={styles.detailLabel}>Started</Text>
-                <Text style={styles.detailValue}>{formatDetailDate(task.startedAt)}</Text>
-              </>
-            ) : null}
-            {task.completedAt ? (
-              <>
-                <Text style={styles.detailLabel}>Completed</Text>
-                <Text style={styles.detailValue}>{formatDetailDate(task.completedAt)}</Text>
-              </>
-            ) : null}
-            {task.createdAt ? (
-              <>
-                <Text style={styles.detailLabel}>Created</Text>
-                <Text style={styles.detailValue}>{formatDetailDate(task.createdAt)}</Text>
-              </>
-            ) : null}
-            {task.updatedAt ? (
-              <>
-                <Text style={styles.detailLabel}>Updated</Text>
-                <Text style={styles.detailValue}>{formatDetailDate(task.updatedAt)}</Text>
-              </>
-            ) : null}
           </View>
-        </Card>
-
-        <View style={styles.actions}>
-          {writer && task.status === 'pending' ? (
-            <Pressable
-              onPress={() => void onStart()}
-              disabled={starting}
-              style={[styles.primaryBtn, styles.startBtn, starting && styles.btnDisabled]}>
-              <MaterialIcons name="play-arrow" size={20} color="#111827" />
-              <Text style={styles.primaryBtnText}>{starting ? 'Starting…' : 'Start task'}</Text>
-            </Pressable>
+          <View style={styles.metaRow}>
+            <MaterialIcons name="repeat" size={18} color={theme.textSecondary} style={styles.metaIcon} />
+            <Text style={styles.metaValue}>
+              {task.isRecurring ? formatRecurrenceDays(task.recurrenceDays) ?? 'Repeating' : 'Does not repeat'}
+            </Text>
+          </View>
+          {task.isPrivate ? (
+            <View style={styles.metaRow}>
+              <MaterialIcons name="visibility-off" size={18} color={theme.textSecondary} style={styles.metaIcon} />
+              <Text style={styles.metaValue}>Private to you</Text>
+            </View>
           ) : null}
-          {writer && task.status !== 'completed' ? (
-            <Pressable
-              onPress={() => void onComplete()}
-              disabled={isCompleting}
-              style={[styles.primaryBtn, isCompleting && styles.btnDisabled]}>
-              <MaterialIcons name="check-circle" size={20} color="#111827" />
-              <Text style={styles.primaryBtnText}>{isCompleting ? 'Completing…' : 'Mark complete'}</Text>
-            </Pressable>
+          {task.startedAt ? (
+            <View style={styles.metaRow}>
+              <MaterialIcons name="play-circle-outline" size={18} color={theme.textSecondary} style={styles.metaIcon} />
+              <Text style={styles.metaValue}>Started {formatDetailDate(task.startedAt)}</Text>
+            </View>
           ) : null}
-          {writer ? (
-            <Pressable onPress={onEdit} style={styles.secondaryBtn}>
-              <MaterialIcons name="edit" size={18} color={theme.textPrimary} />
-              <Text style={styles.secondaryBtnText}>Edit task</Text>
-            </Pressable>
+          {task.completedAt ? (
+            <View style={styles.metaRow}>
+              <MaterialIcons name="check-circle-outline" size={18} color={theme.success} style={styles.metaIcon} />
+              <Text style={styles.metaValue}>Completed {formatDetailDate(task.completedAt)}</Text>
+            </View>
           ) : null}
-          {writer ? (
-            <Pressable
-              onPress={onDelete}
-              disabled={isDeleting}
-              style={[styles.dangerBtn, isDeleting && styles.btnDisabled]}>
-              <MaterialIcons name="delete-outline" size={18} color={theme.danger} />
-              <Text style={styles.dangerBtnText}>{isDeleting ? 'Deleting…' : 'Delete task'}</Text>
-            </Pressable>
+          {task.createdAt ? (
+            <View style={styles.metaRow}>
+              <MaterialIcons name="add-circle-outline" size={18} color={theme.textSecondary} style={styles.metaIcon} />
+              <Text style={styles.metaValueMuted}>Created {formatDetailDate(task.createdAt)}</Text>
+            </View>
+          ) : null}
+          {task.updatedAt ? (
+            <View style={styles.metaRow}>
+              <MaterialIcons name="update" size={18} color={theme.textSecondary} style={styles.metaIcon} />
+              <Text style={styles.metaValueMuted}>Updated {formatDetailDate(task.updatedAt)}</Text>
+            </View>
           ) : null}
         </View>
 
-        <SectionTitle label="Updates" />
-        <Text style={styles.threadHint}>
-          Progress notes for your household. Messages from the assistant appear below in a different style.
-        </Text>
+        {writer && task.status !== 'completed' ? (
+          <View style={styles.assigneeBlock}>
+            <View style={styles.assigneeHeading}>
+              <MaterialIcons name="person-outline" size={16} color={theme.textSecondary} />
+              <Text style={styles.assigneeHeadingText}>Assignee</Text>
+            </View>
+            <AssigneePicker
+              label=""
+              members={assigneePickerMembers}
+              selectedMembershipId={task.assignedToMembershipId ?? null}
+              onSelect={(membershipId: string | null) => void onAssigneeChange(membershipId)}
+              isLoading={savingAssignee}
+            />
+            {appointmentIdFromRoute && appointmentParticipants.length > 0 ? (
+              <Text style={styles.assigneeAppointmentHint}>Appointment participants appear first in the list.</Text>
+            ) : null}
+          </View>
+        ) : (
+          <View style={styles.metaRow}>
+            <MaterialIcons name="person-outline" size={18} color={theme.textSecondary} style={styles.metaIcon} />
+            <Text style={styles.metaValue}>{assigneeLabel ?? 'Unassigned'}</Text>
+          </View>
+        )}
+
+        {writer && task.status !== 'completed' ? (
+          <View style={styles.iconToolbar}>
+            {task.status === 'pending' ? (
+              <Pressable
+                onPress={onStart}
+                disabled={starting}
+                accessibilityRole="button"
+                accessibilityLabel={starting ? 'Starting task' : 'Start task'}
+                style={[styles.iconToolBtn, styles.iconToolStart, starting && styles.iconToolDisabled]}>
+                <MaterialIcons name={starting ? 'hourglass-empty' : 'play-arrow'} size={22} color="#06281f" />
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => void onComplete()}
+              disabled={isCompleting}
+              accessibilityRole="button"
+              accessibilityLabel={isCompleting ? 'Completing task' : 'Mark task complete'}
+              style={[styles.iconToolBtn, styles.iconToolComplete, isCompleting && styles.iconToolDisabled]}>
+              <MaterialIcons name={isCompleting ? 'hourglass-empty' : 'check'} size={24} color="#111827" />
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={styles.updatesSectionHead}>
+          <MaterialIcons name="chat-bubble-outline" size={18} color={theme.textSecondary} />
+          <Text style={styles.updatesSectionTitle}>Updates</Text>
+        </View>
       </View>
     );
   }, [
     task,
     assigneeLabel,
+    assigneePickerMembers,
+    appointmentIdFromRoute,
+    appointmentParticipants.length,
     overdue,
     writer,
     starting,
     isCompleting,
-    isDeleting,
+    savingAssignee,
+    onAssigneeChange,
     openCommentsFromNav,
     styles,
-    theme.textPrimary,
-    theme.danger,
+    theme.textSecondary,
+    theme.success,
   ]);
 
   async function onPullRefresh() {
@@ -483,8 +668,12 @@ export default function TaskDetailScreen() {
       <SafeAreaView style={styles.screenSafe} edges={['bottom']}>
         <View style={styles.screenPad}>
           <Text style={styles.errorText}>{loadError ?? 'Task not found.'}</Text>
-          <Pressable onPress={() => void refresh()} style={styles.secondaryBtn}>
-            <Text style={styles.secondaryBtnText}>Try again</Text>
+          <Pressable
+            onPress={() => void refresh()}
+            style={styles.retryIconBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Try again">
+            <MaterialIcons name="refresh" size={26} color={theme.brand} />
           </Pressable>
         </View>
       </SafeAreaView>
@@ -517,7 +706,10 @@ export default function TaskDetailScreen() {
             loadingMessages ? (
               <ActivityIndicator color={theme.brand} style={{ marginVertical: spacing.md }} />
             ) : (
-              <Text style={styles.emptyThread}>No updates yet. Add a note below.</Text>
+              <View style={styles.updatesEmptyIconWrap}>
+                <MaterialIcons name="chat-bubble-outline" size={44} color={theme.textSecondary} style={styles.updatesEmptyIcon} />
+                <Text style={styles.updatesEmptyLabel}>No updates</Text>
+              </View>
             )
           }
           renderItem={({ item: m }: { item: TaskMessageRecord }) => {
@@ -552,19 +744,21 @@ export default function TaskDetailScreen() {
 
         {writer && task.status !== 'completed' ? (
           <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
-            <TextInput
+            <MentionMessageComposer
+              containerStyle={styles.composerMentionWrap}
               value={commentDraft}
               onChangeText={setCommentDraft}
+              candidates={taskMentionCandidates}
               placeholder="Add an update…"
               placeholderTextColor={theme.textSecondary}
-              style={styles.composerInput}
+              inputStyle={styles.composerInput}
               multiline
               maxLength={5000}
             />
             <Pressable
               onPress={() => void onSendComment()}
               disabled={!commentDraft.trim() || postingComment}
-              style={[styles.composerSend, (!commentDraft.trim() || postingComment) && styles.btnDisabled]}>
+              style={[styles.composerSend, (!commentDraft.trim() || postingComment) && styles.iconToolDisabled]}>
               <MaterialIcons name={postingComment ? 'hourglass-empty' : 'send'} size={22} color="#111827" />
             </Pressable>
           </View>
@@ -585,20 +779,153 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       padding: spacing.md,
       gap: spacing.md,
     },
+    headerActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      marginRight: 4,
+    },
+    headerIconBtn: {
+      padding: 6,
+    },
     headerBlock: {
+      gap: spacing.md,
+      marginBottom: spacing.sm,
+    },
+    hero: {
+      gap: spacing.xs,
+    },
+    heroTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
       gap: spacing.sm,
-      marginBottom: spacing.sm,
     },
-    screenKicker: {
+    heroLock: {
+      marginTop: 3,
+    },
+    heroTitle: {
       color: theme.textPrimary,
-      fontSize: 28,
-      fontWeight: '700',
-      letterSpacing: -0.4,
+      fontSize: 22,
+      fontWeight: '600',
+      lineHeight: 28,
+      flex: 1,
+      letterSpacing: -0.3,
     },
-    screenSubtitle: {
+    heroTitleDone: {
       color: theme.textSecondary,
-      fontSize: 14,
-      marginBottom: spacing.sm,
+      textDecorationLine: 'line-through',
+    },
+    statusLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    statusDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: theme.textSecondary,
+    },
+    statusDotProgress: {
+      backgroundColor: '#34D399',
+    },
+    statusDotDone: {
+      backgroundColor: theme.success,
+    },
+    statusLineText: {
+      color: theme.textSecondary,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    statusOverdue: {
+      color: '#FF6B6B',
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    description: {
+      color: theme.textPrimary,
+      fontSize: 15,
+      lineHeight: 22,
+      opacity: 0.92,
+    },
+    metaList: {
+      gap: 10,
+      paddingTop: 4,
+    },
+    metaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    metaIcon: {
+      width: 22,
+    },
+    metaValue: {
+      color: theme.textPrimary,
+      fontSize: 15,
+      flex: 1,
+    },
+    metaValueMuted: {
+      color: theme.textSecondary,
+      fontSize: 13,
+      flex: 1,
+    },
+    assigneeBlock: {
+      gap: 6,
+      marginTop: 4,
+    },
+    assigneeHeading: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    assigneeHeadingText: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      letterSpacing: 0.6,
+    },
+    iconToolbar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.md,
+      marginTop: spacing.sm,
+      marginBottom: spacing.xs,
+    },
+    iconToolBtn: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    iconToolStart: {
+      backgroundColor: 'rgba(52, 211, 153, 0.35)',
+    },
+    iconToolComplete: {
+      backgroundColor: theme.brand,
+    },
+    iconToolDisabled: {
+      opacity: 0.55,
+    },
+    updatesSectionHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginTop: spacing.md,
+    },
+    updatesSectionTitle: {
+      color: theme.textPrimary,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    retryIconBtn: {
+      alignSelf: 'flex-start',
+      padding: 10,
+      marginTop: spacing.sm,
     },
     centered: {
       paddingVertical: spacing.xl,
@@ -613,154 +940,26 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       color: theme.danger,
       fontSize: 15,
     },
-    titleBlock: {
-      gap: spacing.sm,
-      marginBottom: spacing.md,
-    },
-    statusRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      gap: spacing.sm,
-      flexWrap: 'wrap',
-    },
-    taskTitle: {
-      color: theme.textPrimary,
-      fontSize: 20,
-      fontWeight: '600',
-      lineHeight: 26,
-      flex: 1,
-      minWidth: 120,
-    },
-    taskTitleCompleted: {
-      color: theme.textSecondary,
-      textDecorationLine: 'line-through',
-    },
-    statusBadge: {
-      alignSelf: 'flex-start',
-      backgroundColor: theme.surfaceAlt,
-      borderWidth: 1,
-      borderColor: theme.border,
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      borderRadius: radius.sm,
-    },
-    statusBadgeProgress: {
-      backgroundColor: 'rgba(52, 211, 153, 0.12)',
-      borderColor: 'rgba(52, 211, 153, 0.45)',
-    },
-    statusBadgeDone: {
-      backgroundColor: 'rgba(163, 230, 53, 0.12)',
-      borderColor: 'rgba(163, 230, 53, 0.35)',
-    },
-    statusBadgeText: {
-      fontSize: 11,
-      fontWeight: '800',
-      textTransform: 'uppercase',
-      color: theme.textSecondary,
-    },
-    statusBadgeTextProgress: {
-      color: '#34D399',
-    },
-    statusBadgeTextDone: {
-      color: theme.success ?? '#84CC16',
-    },
-    overdueBadge: {
-      alignSelf: 'flex-start',
-      backgroundColor: 'rgba(255, 107, 107, 0.2)',
-      paddingHorizontal: spacing.sm,
-      paddingVertical: 4,
-      borderRadius: radius.sm,
-    },
-    overdueBadgeText: {
-      color: '#FF6B6B',
-      fontSize: 12,
-      fontWeight: '600',
-    },
-    bodyText: {
-      color: theme.textPrimary,
-      fontSize: 16,
-      lineHeight: 22,
-      marginBottom: spacing.md,
-    },
-    detailGrid: {
-      gap: spacing.xs,
-    },
-    detailLabel: {
-      color: theme.textSecondary,
-      fontSize: 12,
-      fontWeight: '600',
-      textTransform: 'uppercase',
-      letterSpacing: 0.4,
-      marginTop: spacing.sm,
-    },
-    detailValue: {
-      color: theme.textPrimary,
-      fontSize: 16,
-    },
     pHigh: { color: '#FF6B6B', fontWeight: '600' },
     pMed: { color: '#FCD34D' },
-    actions: {
-      gap: spacing.sm,
-      marginTop: spacing.md,
-    },
-    primaryBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: spacing.sm,
-      backgroundColor: theme.brand,
-      paddingVertical: spacing.md,
-      borderRadius: radius.md,
-    },
-    startBtn: {
-      backgroundColor: '#34D399',
-    },
-    primaryBtnText: {
-      color: '#111827',
-      fontSize: 16,
-      fontWeight: '700',
-    },
-    secondaryBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: spacing.sm,
-      borderWidth: 1,
-      borderColor: theme.border,
-      paddingVertical: spacing.md,
-      borderRadius: radius.md,
-    },
-    secondaryBtnText: {
-      color: theme.textPrimary,
-      fontSize: 15,
-      fontWeight: '600',
-    },
-    dangerBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: spacing.sm,
-      paddingVertical: spacing.md,
-      borderRadius: radius.md,
-    },
-    dangerBtnText: {
-      color: theme.danger,
-      fontSize: 15,
-      fontWeight: '600',
-    },
-    btnDisabled: {
-      opacity: 0.6,
-    },
-    threadHint: {
+    assigneeAppointmentHint: {
       color: theme.textSecondary,
-      fontSize: 13,
-      lineHeight: 18,
-      marginBottom: spacing.sm,
+      fontSize: 12,
+      lineHeight: 17,
+      marginTop: 4,
     },
-    emptyThread: {
+    updatesEmptyIconWrap: {
+      alignItems: 'center',
+      paddingVertical: spacing.lg,
+      gap: spacing.sm,
+    },
+    updatesEmptyIcon: {
+      opacity: 0.28,
+    },
+    updatesEmptyLabel: {
       color: theme.textSecondary,
       fontSize: 14,
-      marginVertical: spacing.md,
+      fontWeight: '600',
     },
     msgRow: {
       flexDirection: 'row',
@@ -840,8 +1039,13 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       borderTopColor: theme.border,
       backgroundColor: theme.background,
     },
-    composerInput: {
+    composerMentionWrap: {
       flex: 1,
+      minWidth: 0,
+    },
+    composerInput: {
+      alignSelf: 'stretch',
+      minHeight: 48,
       borderWidth: 1,
       borderColor: theme.border,
       borderRadius: radius.md,

@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -26,6 +26,7 @@ import {
   type LinkupStatus,
 } from '@/src/services/linkups-api';
 import { listHouseholdMembersDetailed, type HouseholdMember } from '@/src/services/members-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 function canManageLinkups(members: HouseholdMember[], userId: string | undefined): boolean {
   if (!userId) return false;
@@ -70,11 +71,23 @@ export default function LinkupDetailScreen() {
 
   const writer = useMemo(() => canManageLinkups(members, user?.id), [members, user?.id]);
 
+  const linkupIdRef = useRef(id);
+  linkupIdRef.current = typeof id === 'string' ? id : '';
+  const householdIdRef = useRef(householdId);
+  householdIdRef.current = householdId ?? null;
+  const detailReq = useRequestGeneration();
+
   const load = useCallback(async () => {
     if (!id || typeof id !== 'string' || !householdId) return;
+    const targetId = id;
+    const targetHid = householdId;
+    const gen = detailReq.next();
     setLoading(true);
     try {
-      const [lu, mem] = await Promise.all([getLinkup(id), listHouseholdMembersDetailed(householdId)]);
+      const [lu, mem] = await Promise.all([getLinkup(targetId), listHouseholdMembersDetailed(targetHid)]);
+      if (!detailReq.isCurrent(gen) || linkupIdRef.current !== targetId || householdIdRef.current !== targetHid) {
+        return;
+      }
       setLinkup(lu);
       setMembers(mem);
       const pre = new Set(lu.proposedDates.filter((p) => p.selectedByRecipient).map((p) => p.id));
@@ -86,17 +99,24 @@ export default function LinkupDetailScreen() {
         setConfirmPickId(null);
       }
     } catch (e) {
-      setLinkup(null);
-      Alert.alert('Linkup', e instanceof Error ? e.message : 'Could not load.');
+      if (detailReq.isCurrent(gen) && linkupIdRef.current === targetId && householdIdRef.current === targetHid) {
+        setLinkup(null);
+        Alert.alert('Linkup', e instanceof Error ? e.message : 'Could not load.');
+      }
     } finally {
-      setLoading(false);
+      if (detailReq.isCurrent(gen) && linkupIdRef.current === targetId && householdIdRef.current === targetHid) {
+        setLoading(false);
+      }
     }
-  }, [id, householdId]);
+  }, [id, householdId, detailReq]);
+
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   useFocusEffect(
     useCallback(() => {
-      void load();
-    }, [load])
+      void loadRef.current();
+    }, [])
   );
 
   const isCreator = householdId && linkup ? linkup.creatorHousehold.id === householdId : false;

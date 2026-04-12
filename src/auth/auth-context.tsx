@@ -294,6 +294,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
   );
 }
 
+/** Prefer `useAuth` in screens; use this when a component may render outside `AuthProvider` during fast refresh. */
+export function useOptionalAuth(): AuthContextValue | null {
+  return useContext(AuthContext);
+}
+
 export function useAuth() {
   const context = useContext(AuthContext);
   if (!context) {

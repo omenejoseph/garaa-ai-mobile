@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -19,11 +19,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AddCalendarModal } from '@/components/add-calendar-modal';
 import { useAuth } from '@/src/auth/auth-context';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
 import {
-  createCalendarSubscription,
   deleteCalendarSubscription,
   listCalendarSubscriptions,
   syncCalendarSubscription,
@@ -39,6 +39,8 @@ import {
   updateSelectedHolidayCountries,
   type AvailableHolidayCountry,
 } from '@/src/services/holidays-api';
+import { useSubscription } from '@/src/subscription/subscription-context';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 const MAX_HOLIDAY_COUNTRIES = 10;
 
@@ -54,7 +56,9 @@ function formatSyncAt(iso: string | null | undefined): string {
 export default function CalendarSettingsScreen() {
   const theme = useAppTheme();
   const styles = makeStyles(theme);
+  const router = useRouter();
   const { householdId } = useAuth();
+  const { isSubscribed, backendLoaded } = useSubscription();
   const hid = (householdId && String(householdId).trim()) || '';
 
   const [loading, setLoading] = useState(true);
@@ -70,12 +74,10 @@ export default function CalendarSettingsScreen() {
   const [feedUrl, setFeedUrl] = useState<string | null>(null);
   const [loadingFeed, setLoadingFeed] = useState(false);
 
-  const [addOpen, setAddOpen] = useState(false);
-  const [addBusy, setAddBusy] = useState(false);
-  const [addName, setAddName] = useState('');
-  const [addFeedUrl, setAddFeedUrl] = useState('');
-  const [addColor, setAddColor] = useState('');
-  const [addInterval, setAddInterval] = useState('60');
+  const [showAddCalendar, setShowAddCalendar] = useState(false);
+  const [calendarsOpen, setCalendarsOpen] = useState(true);
+  const [holidaysOpen, setHolidaysOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const [editSub, setEditSub] = useState<CalendarSubscriptionRecord | null>(null);
   const [editBusy, setEditBusy] = useState(false);
@@ -85,6 +87,8 @@ export default function CalendarSettingsScreen() {
   const [editInterval, setEditInterval] = useState('60');
   const [editActive, setEditActive] = useState(true);
 
+  const listReq = useRequestGeneration();
+
   const load = useCallback(async () => {
     if (!hid) {
       setError('Select a household first.');
@@ -92,32 +96,39 @@ export default function CalendarSettingsScreen() {
       setCountries([]);
       return;
     }
+    const gen = listReq.next();
     setError(null);
     try {
       const [subs, cList] = await Promise.all([
         listCalendarSubscriptions(),
         listAvailableHolidayCountries({ householdId: hid }),
       ]);
+      if (!listReq.isCurrent(gen)) return;
       setSubscriptions(subs);
       setCountries(cList);
       setCountrySelection(Object.fromEntries(cList.map((c) => [c.code, c.selected])));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load calendar settings.');
+      if (listReq.isCurrent(gen)) {
+        setError(e instanceof Error ? e.message : 'Could not load calendar settings.');
+      }
     }
-  }, [hid]);
+  }, [hid, listReq]);
+
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
       (async () => {
         setLoading(true);
-        await load();
+        await loadRef.current();
         if (!cancelled) setLoading(false);
       })();
       return () => {
         cancelled = true;
       };
-    }, [load])
+    }, [])
   );
 
   const onRefresh = useCallback(async () => {
@@ -139,6 +150,16 @@ export default function CalendarSettingsScreen() {
     if (!q) return countries;
     return countries.filter((c) => c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q));
   }, [countries, countrySearch]);
+
+  const userCalendars = useMemo(
+    () => subscriptions.filter((s) => !s.isHoliday),
+    [subscriptions]
+  );
+
+  const selectedHolidayCountries = useMemo(
+    () => countries.filter((c) => countrySelection[c.code]),
+    [countries, countrySelection]
+  );
 
   function toggleCountry(code: string, selected: boolean) {
     if (selected) {
@@ -223,53 +244,22 @@ export default function CalendarSettingsScreen() {
     );
   }
 
-  function openAddModal() {
-    setAddName('');
-    setAddFeedUrl('');
-    setAddColor('');
-    setAddInterval('60');
-    setAddOpen(true);
-  }
-
-  async function submitAdd() {
-    const name = addName.trim();
-    const feed = addFeedUrl.trim();
-    if (!name || !feed) {
-      Alert.alert('Required', 'Enter a name and ICS feed URL.');
+  function openAddCalendar() {
+    if (backendLoaded && !isSubscribed) {
+      Alert.alert(
+        'Garaa+',
+        'Calendar settings are included with Garaa+. Subscribe to add calendars for your household.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          {
+            text: 'View plans',
+            onPress: () => router.push({ pathname: '/subscribe', params: { feature: 'calendar-settings' } }),
+          },
+        ]
+      );
       return;
     }
-    const interval = Number.parseInt(addInterval, 10);
-    if (!Number.isFinite(interval) || interval < 15 || interval > 1440) {
-      Alert.alert('Sync interval', 'Use 15–1440 minutes.');
-      return;
-    }
-    const colorRaw = addColor.trim();
-    const color =
-      colorRaw === ''
-        ? undefined
-        : /^#[0-9a-fA-F]{6}$/.test(colorRaw)
-          ? colorRaw
-          : null;
-    if (colorRaw !== '' && color === null) {
-      Alert.alert('Color', 'Use a hex color like #FF5733 or leave blank.');
-      return;
-    }
-    try {
-      setAddBusy(true);
-      await createCalendarSubscription({
-        name,
-        feedUrl: feed,
-        color: color ?? undefined,
-        syncIntervalMinutes: interval,
-      });
-      setAddOpen(false);
-      await load();
-      Alert.alert('Subscribed', 'Initial sync has started. Events will appear as appointments shortly.');
-    } catch (e) {
-      Alert.alert('Subscribe', e instanceof Error ? e.message : 'Could not create subscription.');
-    } finally {
-      setAddBusy(false);
-    }
+    setShowAddCalendar(true);
   }
 
   function openEditModal(sub: CalendarSubscriptionRecord) {
@@ -371,7 +361,7 @@ export default function CalendarSettingsScreen() {
   if (!hid) {
     return (
       <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <Text style={styles.error}>Join or select a household to manage calendar sync.</Text>
+        <Text style={styles.error}>Join or select a household to manage calendar settings.</Text>
       </SafeAreaView>
     );
   }
@@ -387,181 +377,184 @@ export default function CalendarSettingsScreen() {
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={theme.textSecondary} />
           }
-          keyboardShouldPersistTaps="handled">
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled>
           {loading ? <ActivityIndicator color={theme.brand} style={styles.loader} /> : null}
           {error ? <Text style={styles.error}>{error}</Text> : null}
 
-          <Text style={styles.h1}>Calendar sync</Text>
-          <Text style={styles.lead}>
-            Subscribe to ICS feeds, add public holidays, and share a read-only feed of your household appointments.
-          </Text>
-
-          <Text style={styles.h2}>ICS subscriptions</Text>
-          <Text style={styles.hint}>
-            Non-holiday feeds you add here sync into appointments automatically (list excludes auto-managed holiday
-            subscriptions).
-          </Text>
-          <Pressable onPress={openAddModal} style={styles.primaryBtn}>
-            <MaterialIcons name="add" size={20} color="#111827" />
-            <Text style={styles.primaryBtnText}>Add ICS feed</Text>
-          </Pressable>
-
-          {subscriptions.length === 0 ? (
-            <Text style={styles.muted}>No ICS subscriptions yet.</Text>
-          ) : (
-            subscriptions.map((sub) => (
-              <Pressable key={sub.id} onPress={() => subscriptionActions(sub)} style={styles.subCard}>
-                <View style={styles.subHeader}>
-                  <Text style={styles.subName}>{sub.name}</Text>
-                  <Text style={[styles.subPill, sub.isActive ? styles.subPillOn : styles.subPillOff]}>
-                    {sub.isActive ? 'Active' : 'Paused'}
-                  </Text>
-                </View>
-                <Text style={styles.subMeta} numberOfLines={2}>
-                  {sub.feedUrl}
-                </Text>
-                <Text style={styles.subMeta}>
-                  {sub.eventCount} events · last sync {formatSyncAt(sub.lastSuccessfulSyncAt ?? sub.lastSyncedAt)}
-                </Text>
-                {sub.lastSyncError ? (
-                  <Text style={styles.subErr} numberOfLines={3}>
-                    {sub.lastSyncError}
-                  </Text>
-                ) : null}
-              </Pressable>
-            ))
-          )}
-
-          <Text style={styles.h2}>Export feed</Text>
-          <Text style={styles.hint}>
-            Subscribe in Apple Calendar, Google Calendar, or Outlook using this secret URL (do not share publicly).
-          </Text>
-          <View style={styles.rowGap}>
+          <View style={styles.titleRow}>
+            <Text style={styles.h1}>Calendar settings</Text>
             <Pressable
-              onPress={() => void fetchFeedUrl()}
-              disabled={loadingFeed}
-              style={[styles.secondaryBtn, loadingFeed && styles.btnDisabled]}>
-              <Text style={styles.secondaryBtnText}>{loadingFeed ? 'Loading…' : 'Load feed URL'}</Text>
-            </Pressable>
-            {feedUrl ? (
-              <>
-                <Text selectable style={styles.feedUrl}>
-                  {feedUrl}
-                </Text>
-                <Pressable onPress={() => void shareFeedUrl()} style={styles.secondaryBtn}>
-                  <Text style={styles.secondaryBtnText}>Share link</Text>
-                </Pressable>
-              </>
-            ) : null}
-            <Pressable onPress={confirmRegenerateToken} style={styles.dangerOutlineBtn}>
-              <Text style={styles.dangerOutlineText}>Regenerate link</Text>
+              onPress={openAddCalendar}
+              style={styles.addIconFab}
+              accessibilityRole="button"
+              accessibilityLabel="Add calendar">
+              <MaterialIcons name="add" size={26} color="#111827" />
             </Pressable>
           </View>
 
-          <Text style={styles.h2}>Public holidays</Text>
-          <Text style={styles.hint}>
-            Choose up to {MAX_HOLIDAY_COUNTRIES} countries. We import official public holidays as appointments (type:
-            holiday).
-          </Text>
-          <TextInput
-            value={countrySearch}
-            onChangeText={setCountrySearch}
-            placeholder="Search countries…"
-            placeholderTextColor={theme.textSecondary}
-            style={styles.input}
-          />
-          <Text style={styles.countBadge}>
-            {selectedCountryCount} / {MAX_HOLIDAY_COUNTRIES} selected
-          </Text>
-          {filteredCountries.map((c) => (
-            <View key={c.code} style={styles.countryRow}>
-              <View style={styles.countryText}>
-                <Text style={styles.countryName}>{c.name}</Text>
-                <Text style={styles.countryCode}>{c.code}</Text>
-              </View>
-              <Switch
-                value={Boolean(countrySelection[c.code])}
-                onValueChange={(v: boolean) => toggleCountry(c.code, v)}
-                trackColor={{ false: theme.border, true: 'rgba(245, 200, 66, 0.35)' }}
-                thumbColor={countrySelection[c.code] ? theme.brand : theme.surfaceAlt}
-              />
-            </View>
-          ))}
+          <View style={styles.glanceSection}>
+            <Text style={styles.glanceLabel}>Holiday countries</Text>
+            {selectedHolidayCountries.length === 0 ? (
+              <Text style={styles.muted}>None selected</Text>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipScrollContent}>
+                {selectedHolidayCountries.map((c) => (
+                  <View key={c.code} style={styles.countryChip}>
+                    <Text style={styles.countryChipText} numberOfLines={1}>
+                      {c.name}
+                    </Text>
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+          </View>
+
           <Pressable
-            onPress={() => void saveHolidayCountries()}
-            disabled={savingCountries}
-            style={[styles.primaryBtn, savingCountries && styles.btnDisabled]}>
-            <Text style={styles.primaryBtnText}>{savingCountries ? 'Saving…' : 'Save holiday countries'}</Text>
+            onPress={() => setCalendarsOpen((v) => !v)}
+            style={styles.sectionToggle}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: calendarsOpen }}>
+            <MaterialIcons
+              name={calendarsOpen ? 'expand-more' : 'chevron-right'}
+              size={22}
+              color={theme.textSecondary}
+            />
+            <Text style={styles.sectionToggleText}>Calendars</Text>
+            <View style={styles.countPill}>
+              <Text style={styles.countPillText}>{userCalendars.length}</Text>
+            </View>
           </Pressable>
+          {calendarsOpen ? (
+            userCalendars.length === 0 ? (
+              <Text style={styles.emptyHint}>No calendars yet. Tap + to add one.</Text>
+            ) : (
+              userCalendars.map((sub) => (
+                <Pressable key={sub.id} onPress={() => subscriptionActions(sub)} style={styles.subCard}>
+                  <View style={styles.subHeader}>
+                    <Text style={styles.subName}>{sub.name}</Text>
+                    <Text style={[styles.subPill, sub.isActive ? styles.subPillOn : styles.subPillOff]}>
+                      {sub.isActive ? 'Active' : 'Paused'}
+                    </Text>
+                  </View>
+                  <Text style={styles.subMeta} numberOfLines={2}>
+                    {sub.feedUrl}
+                  </Text>
+                  <Text style={styles.subMeta}>
+                    {sub.eventCount} events · last sync {formatSyncAt(sub.lastSuccessfulSyncAt ?? sub.lastSyncedAt)}
+                  </Text>
+                  {sub.lastSyncError ? (
+                    <Text style={styles.subErr} numberOfLines={3}>
+                      {sub.lastSyncError}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              ))
+            )
+          ) : null}
+
+          <Pressable
+            onPress={() => setHolidaysOpen((v) => !v)}
+            style={styles.sectionToggle}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: holidaysOpen }}>
+            <MaterialIcons
+              name={holidaysOpen ? 'expand-more' : 'chevron-right'}
+              size={22}
+              color={theme.textSecondary}
+            />
+            <Text style={styles.sectionToggleText}>Public holidays</Text>
+            <View style={styles.countPill}>
+              <Text style={styles.countPillText}>
+                {selectedCountryCount}/{MAX_HOLIDAY_COUNTRIES}
+              </Text>
+            </View>
+          </Pressable>
+          {holidaysOpen ? (
+            <>
+              <Text style={styles.hint}>
+                Up to {MAX_HOLIDAY_COUNTRIES} countries. Holidays sync as appointments.
+              </Text>
+              <TextInput
+                value={countrySearch}
+                onChangeText={setCountrySearch}
+                placeholder="Search countries…"
+                placeholderTextColor={theme.textSecondary}
+                style={styles.input}
+              />
+              {filteredCountries.map((c) => (
+                <View key={c.code} style={styles.countryRow}>
+                  <View style={styles.countryText}>
+                    <Text style={styles.countryName}>{c.name}</Text>
+                    <Text style={styles.countryCode}>{c.code}</Text>
+                  </View>
+                  <Switch
+                    value={Boolean(countrySelection[c.code])}
+                    onValueChange={(v: boolean) => toggleCountry(c.code, v)}
+                    trackColor={{ false: theme.border, true: 'rgba(245, 200, 66, 0.35)' }}
+                    thumbColor={countrySelection[c.code] ? theme.brand : theme.surfaceAlt}
+                  />
+                </View>
+              ))}
+              <Pressable
+                onPress={() => void saveHolidayCountries()}
+                disabled={savingCountries}
+                style={[styles.primaryBtn, savingCountries && styles.btnDisabled]}>
+                <Text style={styles.primaryBtnText}>{savingCountries ? 'Saving…' : 'Save holiday countries'}</Text>
+              </Pressable>
+            </>
+          ) : null}
+
+          <Pressable
+            onPress={() => setExportOpen((v) => !v)}
+            style={styles.sectionToggle}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: exportOpen }}>
+            <MaterialIcons
+              name={exportOpen ? 'expand-more' : 'chevron-right'}
+              size={22}
+              color={theme.textSecondary}
+            />
+            <Text style={styles.sectionToggleText}>Export feed</Text>
+          </Pressable>
+          {exportOpen ? (
+            <>
+              <Text style={styles.hint}>Read-only URL for Apple, Google, or Outlook. Do not share publicly.</Text>
+              <View style={styles.rowGap}>
+                <Pressable
+                  onPress={() => void fetchFeedUrl()}
+                  disabled={loadingFeed}
+                  style={[styles.secondaryBtn, loadingFeed && styles.btnDisabled]}>
+                  <Text style={styles.secondaryBtnText}>{loadingFeed ? 'Loading…' : 'Load feed URL'}</Text>
+                </Pressable>
+                {feedUrl ? (
+                  <>
+                    <Text selectable style={styles.feedUrl}>
+                      {feedUrl}
+                    </Text>
+                    <Pressable onPress={() => void shareFeedUrl()} style={styles.secondaryBtn}>
+                      <Text style={styles.secondaryBtnText}>Share link</Text>
+                    </Pressable>
+                  </>
+                ) : null}
+                <Pressable onPress={confirmRegenerateToken} style={styles.dangerOutlineBtn}>
+                  <Text style={styles.dangerOutlineText}>Regenerate link</Text>
+                </Pressable>
+              </View>
+            </>
+          ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <Modal visible={addOpen} animationType="fade" transparent onRequestClose={() => !addBusy && setAddOpen(false)}>
-        <KeyboardAvoidingView
-          style={styles.modalKav}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
-          <View style={styles.modalBackdrop}>
-            <Pressable
-              style={styles.modalBackdropDismiss}
-              onPress={() => !addBusy && setAddOpen(false)}
-              accessibilityLabel="Dismiss"
-            />
-            <ScrollView
-              style={styles.modalScroll}
-              contentContainerStyle={styles.modalScrollContent}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              showsVerticalScrollIndicator={false}
-              bounces={false}
-              nestedScrollEnabled>
-              <View style={styles.modalCard}>
-                <Text style={styles.modalTitle}>Add ICS feed</Text>
-                <TextInput
-                  value={addName}
-                  onChangeText={setAddName}
-                  placeholder="Name (e.g. Work calendar)"
-                  placeholderTextColor={theme.textSecondary}
-                  style={styles.input}
-                />
-                <TextInput
-                  value={addFeedUrl}
-                  onChangeText={setAddFeedUrl}
-                  placeholder="https://…/calendar.ics"
-                  placeholderTextColor={theme.textSecondary}
-                  style={styles.input}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-                <TextInput
-                  value={addColor}
-                  onChangeText={setAddColor}
-                  placeholder="Color #RRGGBB (optional)"
-                  placeholderTextColor={theme.textSecondary}
-                  style={styles.input}
-                  autoCapitalize="characters"
-                />
-                <TextInput
-                  value={addInterval}
-                  onChangeText={setAddInterval}
-                  placeholder="Sync interval (minutes, 15–1440)"
-                  placeholderTextColor={theme.textSecondary}
-                  style={styles.input}
-                  keyboardType="number-pad"
-                />
-                <View style={styles.modalActions}>
-                  <Pressable onPress={() => !addBusy && setAddOpen(false)} style={styles.modalCancel}>
-                    <Text style={styles.modalCancelText}>Cancel</Text>
-                  </Pressable>
-                  <Pressable onPress={() => void submitAdd()} disabled={addBusy} style={styles.modalSave}>
-                    <Text style={styles.modalSaveText}>{addBusy ? 'Adding…' : 'Add'}</Text>
-                  </Pressable>
-                </View>
-              </View>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <AddCalendarModal
+        visible={showAddCalendar}
+        onRequestClose={() => setShowAddCalendar(false)}
+        onSuccess={() => void load()}
+        sheetTopInset={spacing.xl + spacing.md}
+      />
 
       <Modal visible={editSub !== null} animationType="fade" transparent onRequestClose={() => !editBusy && setEditSub(null)}>
         <KeyboardAvoidingView
@@ -643,9 +636,53 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
     content: { padding: spacing.md, paddingBottom: spacing.xl * 2, gap: spacing.sm },
     loader: { marginVertical: spacing.md },
     error: { color: theme.danger, fontSize: 14, marginBottom: spacing.sm },
-    h1: { color: theme.textPrimary, fontSize: 24, fontWeight: '800', marginTop: spacing.sm },
-    h2: { color: theme.textPrimary, fontSize: 18, fontWeight: '800', marginTop: spacing.lg },
-    lead: { color: theme.textSecondary, fontSize: 14, lineHeight: 20 },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      marginTop: spacing.sm,
+    },
+    h1: { color: theme.textPrimary, fontSize: 22, fontWeight: '800', flex: 1 },
+    addIconFab: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: theme.brand,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    glanceSection: { marginTop: spacing.md, gap: spacing.xs },
+    glanceLabel: { color: theme.textSecondary, fontSize: 12, fontWeight: '700', textTransform: 'uppercase' },
+    chipScrollContent: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 2 },
+    countryChip: {
+      maxWidth: 200,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: radius.md,
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    countryChipText: { color: theme.textPrimary, fontSize: 13, fontWeight: '600' },
+    sectionToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      marginTop: spacing.lg,
+      paddingVertical: spacing.sm,
+    },
+    sectionToggleText: { color: theme.textPrimary, fontSize: 17, fontWeight: '800', flex: 1 },
+    countPill: {
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: theme.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    countPillText: { color: theme.textSecondary, fontSize: 12, fontWeight: '800' },
+    emptyHint: { color: theme.textSecondary, fontSize: 14, marginTop: spacing.xs },
     hint: { color: theme.textSecondary, fontSize: 13, lineHeight: 18 },
     muted: { color: theme.textSecondary, fontSize: 14 },
     primaryBtn: {
@@ -656,7 +693,7 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       backgroundColor: theme.brand,
       paddingVertical: 12,
       borderRadius: radius.md,
-      marginTop: spacing.xs,
+      marginTop: spacing.md,
     },
     primaryBtnText: { color: '#111827', fontWeight: '800', fontSize: 15 },
     secondaryBtn: {
@@ -710,13 +747,6 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       paddingVertical: 10,
       color: theme.textPrimary,
       marginTop: spacing.sm,
-    },
-    countBadge: {
-      color: theme.brand,
-      fontWeight: '800',
-      fontSize: 13,
-      marginTop: spacing.xs,
-      marginBottom: spacing.xs,
     },
     countryRow: {
       flexDirection: 'row',

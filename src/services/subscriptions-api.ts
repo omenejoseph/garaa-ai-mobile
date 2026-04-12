@@ -1,3 +1,4 @@
+import { ApiError } from '@/src/services/api-errors-core';
 import { api } from '@/src/services/api';
 
 const API_PREFIX = normalizePrefix(process.env.EXPO_PUBLIC_API_PREFIX ?? '/api/v1');
@@ -81,6 +82,13 @@ export type HouseholdSubscription = {
   updatedAt: string;
 };
 
+const ENTITLED_SUBSCRIPTION_STATUSES = new Set<HouseholdSubscriptionStatus>(['active', 'billing_retry']);
+
+/** True when GET /households/:id/subscription says the household should have product access (not store receipts). */
+export function isHouseholdSubscriptionEntitled(sub: HouseholdSubscription | null | undefined): boolean {
+  return Boolean(sub && ENTITLED_SUBSCRIPTION_STATUSES.has(sub.status));
+}
+
 function mapRow(row: SubscriptionRowApi): HouseholdSubscription {
   return {
     id: row.id,
@@ -98,10 +106,15 @@ function mapRow(row: SubscriptionRowApi): HouseholdSubscription {
 
 /** GET /households/:id/subscription — `data` may be null when there is no row. */
 export async function getHouseholdSubscription(householdId: string): Promise<HouseholdSubscription | null> {
-  const payload = await api.get<SubscriptionEnvelope>(`${API_PREFIX}/households/${householdId}/subscription`);
-  const row = payload.data;
-  if (!row) return null;
-  return mapRow(row);
+  try {
+    const payload = await api.get<SubscriptionEnvelope>(`${API_PREFIX}/households/${householdId}/subscription`);
+    const row = payload.data;
+    if (!row) return null;
+    return mapRow(row);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
 }
 
 /** POST /households/:id/subscription/verify-purchase */

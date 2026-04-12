@@ -1,7 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import * as Contacts from 'expo-contacts';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -29,6 +29,7 @@ import {
   type DeviceContactPick,
 } from '@/src/services/device-contacts';
 import { formatReachOutLabel } from '@/src/utils/reach-out-frequency';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 type ImportRow = DeviceContactPick & { alreadyInApp: boolean };
 
@@ -70,23 +71,34 @@ export default function ContactsScreen() {
   const [importSelected, setImportSelected] = useState<Record<string, boolean>>({});
   const [importSaving, setImportSaving] = useState(false);
 
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  const listReq = useRequestGeneration();
+
   const load = useCallback(async () => {
-    setError(null);
+    const gen = listReq.next();
+    if (listReq.isCurrent(gen)) {
+      setError(null);
+    }
     try {
       const { contacts: rows } = await listContacts({
-        search: search.trim() || undefined,
+        search: searchRef.current.trim() || undefined,
         perPage: 100,
         householdId: householdId ?? null,
       });
+      if (!listReq.isCurrent(gen)) return;
       setContacts(rows);
     } catch (e) {
+      if (!listReq.isCurrent(gen)) return;
       setError(e instanceof Error ? e.message : 'Could not load contacts.');
       setContacts([]);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (listReq.isCurrent(gen)) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [householdId, search]);
+  }, [householdId, listReq]);
 
   useFocusEffect(
     useCallback(() => {

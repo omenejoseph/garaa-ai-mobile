@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type ComponentType,
 } from 'react';
@@ -14,16 +15,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/src/auth/auth-context';
 import { useAppTheme } from '@/src/design-system/theme';
+import { navigateBackOrReplace } from '@/src/navigation/navigate-back-or-replace';
 import { radius, spacing } from '@/src/design-system/tokens';
 import {
-  acceptConnectionRequest,
-  listConnections,
-  listPendingConnectionRequests,
-  rejectConnectionRequest,
+  fetchAcceptedConnectionById,
   removeConnection,
   type HouseholdConnectionRecord,
 } from '@/src/services/connections-api';
 import { listHouseholdMembersDetailed, type HouseholdMember } from '@/src/services/members-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 const HeaderBackComponent = HeaderBackButton as unknown as ComponentType<Record<string, unknown>>;
 
@@ -49,10 +49,13 @@ export default function ConnectionDetailScreen() {
 
   const writer = canManageConnections(members, user?.id);
 
+  const connectionIdRef = useRef(connectionId);
+  connectionIdRef.current = connectionId;
+  const detailReq = useRequestGeneration();
+
   const leave = useCallback(() => {
-    if (router.canGoBack()) router.back();
-    else router.replace('/connections');
-  }, [router]);
+    navigateBackOrReplace(router, { navigation, fallback: '/connections' });
+  }, [router, navigation]);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -68,66 +71,31 @@ export default function ConnectionDetailScreen() {
       setConn(null);
       return;
     }
+    const targetConn = connectionId;
+    const gen = detailReq.next();
     setLoading(true);
     try {
       const mem = await listHouseholdMembersDetailed(householdId);
+      if (!detailReq.isCurrent(gen) || connectionIdRef.current !== targetConn) return;
       setMembers(mem);
-      const [accepted, pending] = await Promise.all([
-        listConnections(householdId, { perPage: 200 }),
-        listPendingConnectionRequests(householdId, { perPage: 200 }),
-      ]);
-      const found =
-        accepted.connections.find((c) => c.id === connectionId) ??
-        pending.requests.find((c) => c.id === connectionId) ??
-        null;
+      const found = await fetchAcceptedConnectionById(householdId, targetConn);
+      if (!detailReq.isCurrent(gen) || connectionIdRef.current !== targetConn) return;
       setConn(found);
     } catch (e) {
-      Alert.alert('Connection', e instanceof Error ? e.message : 'Could not load.');
-      setConn(null);
+      if (detailReq.isCurrent(gen) && connectionIdRef.current === targetConn) {
+        Alert.alert('Connection', e instanceof Error ? e.message : 'Could not load.');
+        setConn(null);
+      }
     } finally {
-      setLoading(false);
+      if (detailReq.isCurrent(gen) && connectionIdRef.current === targetConn) {
+        setLoading(false);
+      }
     }
-  }, [householdId, connectionId]);
+  }, [householdId, connectionId, detailReq]);
 
   useEffect(() => {
     void load();
   }, [load]);
-
-  async function onAccept() {
-    if (!householdId || !conn || !writer) return;
-    try {
-      setBusy(true);
-      await acceptConnectionRequest(householdId, conn.id);
-      await load();
-    } catch (e) {
-      Alert.alert('Accept failed', e instanceof Error ? e.message : 'Try again.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onReject() {
-    if (!householdId || !conn || !writer) return;
-    Alert.alert('Reject request?', `Decline connection from ${conn.connectedHousehold.name}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Reject',
-        style: 'destructive',
-        onPress: () =>
-          void (async () => {
-            try {
-              setBusy(true);
-              await rejectConnectionRequest(householdId, conn.id);
-              leave();
-            } catch (e) {
-              Alert.alert('Reject failed', e instanceof Error ? e.message : 'Try again.');
-            } finally {
-              setBusy(false);
-            }
-          })(),
-      },
-    ]);
-  }
 
   function onRemove() {
     if (!householdId || !conn || !writer) return;
@@ -156,9 +124,6 @@ export default function ConnectionDetailScreen() {
     );
   }
 
-  const isReceiver = conn && householdId && conn.receiverHouseholdId === householdId;
-  const showPendingActions = conn?.status === 'pending' && isReceiver && writer;
-
   return (
     <SafeAreaView style={styles.safe} edges={['bottom']}>
       {loading ? (
@@ -176,17 +141,6 @@ export default function ConnectionDetailScreen() {
             <Text style={styles.message}>&ldquo;{conn.message}&rdquo;</Text>
           ) : null}
 
-          {showPendingActions ? (
-            <View style={styles.actions}>
-              <Pressable disabled={busy} onPress={() => void onAccept()} style={styles.acceptBtn}>
-                <Text style={styles.acceptText}>{busy ? '…' : 'Accept'}</Text>
-              </Pressable>
-              <Pressable disabled={busy} onPress={() => void onReject()} style={styles.rejectBtn}>
-                <Text style={styles.rejectText}>Reject</Text>
-              </Pressable>
-            </View>
-          ) : null}
-
           {conn.status === 'accepted' && writer ? (
             <Pressable disabled={busy} onPress={onRemove} style={styles.removeRow}>
               <MaterialIcons name="link-off" size={20} color="#F87171" />
@@ -195,7 +149,7 @@ export default function ConnectionDetailScreen() {
           ) : null}
 
           {!writer ? (
-            <Text style={styles.note}>Only owners and partners can accept, reject, or remove connections.</Text>
+            <Text style={styles.note}>Only owners and partners can remove connections.</Text>
           ) : null}
         </View>
       )}
@@ -220,24 +174,6 @@ function makeStyles(theme: ReturnType<typeof useAppTheme>) {
     sub: { color: theme.textSecondary, fontSize: 15, marginTop: 4 },
     status: { color: theme.brand, fontSize: 14, fontWeight: '600', marginTop: spacing.md },
     message: { color: theme.textSecondary, fontSize: 15, fontStyle: 'italic', marginTop: spacing.md },
-    actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.lg },
-    acceptBtn: {
-      flex: 1,
-      backgroundColor: '#166534',
-      paddingVertical: 12,
-      borderRadius: radius.md,
-      alignItems: 'center',
-    },
-    acceptText: { color: '#F0FDF4', fontWeight: '700' },
-    rejectBtn: {
-      flex: 1,
-      borderWidth: 1,
-      borderColor: theme.border,
-      paddingVertical: 12,
-      borderRadius: radius.md,
-      alignItems: 'center',
-    },
-    rejectText: { color: '#F87171', fontWeight: '700' },
     removeRow: {
       flexDirection: 'row',
       alignItems: 'center',

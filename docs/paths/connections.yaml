@@ -161,6 +161,147 @@ reject:
             schema:
               $ref: '../household-ai-v1.yaml#/components/schemas/ErrorResponse'
 
+invite-link-generate:
+  post:
+    tags: [Connections]
+    summary: Generate a shareable connection invite link
+    operationId: generateConnectionInviteLink
+    description: |
+      Creates a single-use shareable link that another authenticated household can
+      open to immediately establish a connection with this household. The link is
+      unique per generation and expires after 7 days. Requires writer access.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    responses:
+      '201':
+        description: Invite link created
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data:
+                  type: object
+                  properties:
+                    id: { type: string, format: uuid }
+                    household_id: { type: string, format: uuid }
+                    token: { type: string }
+                    short_url: { type: string }
+                    expires_at: { type: string, format: date-time }
+                    used_at: { type: string, format: date-time, nullable: true }
+                    used_by_household_id: { type: string, format: uuid, nullable: true }
+                    connection_id: { type: string, format: uuid, nullable: true }
+                    created_at: { type: string, format: date-time }
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+
+invite-link-collection:
+  get:
+    tags: [Connections]
+    summary: List this household's connection invite links
+    operationId: listConnectionInviteLinks
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+    responses:
+      '200':
+        description: Invite links
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+
+invite-link-regenerate:
+  post:
+    tags: [Connections]
+    summary: Regenerate an unused invite link
+    operationId: regenerateConnectionInviteLink
+    description: Replaces the token and resets the expiry on an unused invite link.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - in: path
+        name: inviteLinkId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '200':
+        description: Regenerated
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Link has already been used
+
+invite-link-item:
+  delete:
+    tags: [Connections]
+    summary: Revoke a connection invite link
+    operationId: revokeConnectionInviteLink
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdId'
+      - in: path
+        name: inviteLinkId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '204':
+        description: Revoked
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+
+invite-link-accept:
+  post:
+    tags: [Connections]
+    summary: Accept a connection invite link
+    operationId: acceptConnectionInviteLink
+    description: |
+      Consumes a connection invite link and immediately establishes an accepted
+      connection between the supplied household and the household that generated
+      the link. The authenticated user must be a writer in the supplied household.
+      The link is single-use; subsequent attempts return 410.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [token, household_id]
+            properties:
+              token:
+                type: string
+                description: The invite link token
+              household_id:
+                type: string
+                format: uuid
+                description: The accepting household (must be a writer member of)
+              message:
+                type: string
+                maxLength: 500
+                nullable: true
+    responses:
+      '201':
+        description: Connection established
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/HouseholdConnectionResponse'
+      '403':
+        $ref: '../household-ai-v1.yaml#/components/responses/ForbiddenError'
+      '404':
+        description: Token not found
+      '409':
+        description: Self-connection or households are already connected
+      '410':
+        description: Link has expired or already been used
+      '422':
+        $ref: '../household-ai-v1.yaml#/components/responses/ValidationError'
+
 item:
   delete:
     tags: [Connections]

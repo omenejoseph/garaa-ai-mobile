@@ -47,11 +47,54 @@ export type HouseholdConnectionRecord = {
   updatedAt: string;
 };
 
-export type HouseholdSearchResult = {
+type ConnectionInviteLinkApiRow = {
   id: string;
-  name: string;
-  username: string | null;
+  household_id: string;
+  token: string;
+  short_url: string;
+  expires_at: string;
+  used_at?: string | null;
+  used_by_household_id?: string | null;
+  connection_id?: string | null;
+  created_at: string;
 };
+
+export type ConnectionInviteLinkRecord = {
+  id: string;
+  householdId: string;
+  token: string;
+  shortUrl: string;
+  expiresAt: string;
+  usedAt: string | null;
+  usedByHouseholdId: string | null;
+  connectionId: string | null;
+  createdAt: string;
+};
+
+function unwrapInviteLinkRow(payload: unknown): ConnectionInviteLinkApiRow {
+  if (payload && typeof payload === 'object' && 'data' in payload) {
+    const d = (payload as { data: ConnectionInviteLinkApiRow }).data;
+    if (d && typeof d === 'object' && 'short_url' in d) return d;
+  }
+  if (payload && typeof payload === 'object' && 'short_url' in payload) {
+    return payload as ConnectionInviteLinkApiRow;
+  }
+  throw new Error('Unexpected invite link response from server.');
+}
+
+function mapConnectionInviteLink(row: ConnectionInviteLinkApiRow): ConnectionInviteLinkRecord {
+  return {
+    id: row.id,
+    householdId: row.household_id,
+    token: row.token,
+    shortUrl: row.short_url,
+    expiresAt: row.expires_at,
+    usedAt: row.used_at ?? null,
+    usedByHouseholdId: row.used_by_household_id ?? null,
+    connectionId: row.connection_id ?? null,
+    createdAt: row.created_at,
+  };
+}
 
 function mapConnection(row: HouseholdConnectionApiRow): HouseholdConnectionRecord {
   const st = row.status;
@@ -75,22 +118,24 @@ function mapConnection(row: HouseholdConnectionApiRow): HouseholdConnectionRecor
   };
 }
 
-export async function searchHouseholdsByUsername(username: string): Promise<HouseholdSearchResult[]> {
-  try {
-    const q = username.trim();
-    if (!q) return [];
-    const res = await api.get<{ data: { id: string; name: string; username?: string | null }[] }>(
-      `${API_PREFIX}/households/search`,
-      { query: { username: q } }
-    );
-    return (res.data ?? []).map((r) => ({
-      id: r.id,
-      name: r.name,
-      username: r.username ?? null,
-    }));
-  } catch (e) {
-    throw new Error(extractApiErrorMessage(e));
+/**
+ * Walks paginated connection pages until `connectionId` is found or the list is exhausted.
+ * Use when there is no single-connection GET endpoint.
+ */
+export async function fetchAcceptedConnectionById(
+  householdId: string,
+  connectionId: string,
+  opts?: { perPage?: number; maxPages?: number }
+): Promise<HouseholdConnectionRecord | null> {
+  const perPage = opts?.perPage ?? 50;
+  const maxPages = opts?.maxPages ?? 80;
+  for (let page = 1; page <= maxPages; page++) {
+    const { connections, meta } = await listConnections(householdId, { page, perPage });
+    const found = connections.find((c) => c.id === connectionId && c.status === 'accepted');
+    if (found) return found;
+    if (page * perPage >= meta.total) break;
   }
+  return null;
 }
 
 export async function listConnections(
@@ -114,67 +159,65 @@ export async function listConnections(
   }
 }
 
-export async function listPendingConnectionRequests(
-  householdId: string,
-  params?: { page?: number; perPage?: number }
-): Promise<{ requests: HouseholdConnectionRecord[]; meta: PaginationMeta }> {
+export async function generateConnectionInviteLink(householdId: string): Promise<ConnectionInviteLinkRecord> {
   try {
-    const res = await api.get<{ data: HouseholdConnectionApiRow[]; meta: PaginationMeta }>(
-      `${API_PREFIX}/households/${householdId}/connections/requests`,
-      {
-        query: {
-          page: params?.page ?? 1,
-          per_page: params?.perPage ?? 50,
-        },
-      }
-    );
-    return { requests: res.data.map(mapConnection), meta: res.meta };
+    const res = await api.post<unknown>(`${API_PREFIX}/households/${householdId}/connections/invite-link`, {});
+    return mapConnectionInviteLink(unwrapInviteLinkRow(res));
   } catch (e) {
     throw new Error(extractApiErrorMessage(e));
   }
 }
 
-export async function sendConnectionRequest(
-  householdId: string,
-  body: { username: string; message?: string | null }
-): Promise<HouseholdConnectionRecord> {
+export async function listConnectionInviteLinks(householdId: string): Promise<ConnectionInviteLinkRecord[]> {
   try {
-    const res = await api.post<{ data: HouseholdConnectionApiRow }>(
-      `${API_PREFIX}/households/${householdId}/connections`,
-      {
-        username: body.username.trim(),
-        ...(body.message != null && body.message.trim() ? { message: body.message.trim() } : {}),
-      }
+    const res = await api.get<ConnectionInviteLinkApiRow[] | { data: ConnectionInviteLinkApiRow[] }>(
+      `${API_PREFIX}/households/${householdId}/connections/invite-links`
     );
-    return mapConnection(res.data);
+    const rows = Array.isArray(res) ? res : (res as { data?: ConnectionInviteLinkApiRow[] }).data ?? [];
+    return rows.map(mapConnectionInviteLink);
   } catch (e) {
     throw new Error(extractApiErrorMessage(e));
   }
 }
 
-export async function acceptConnectionRequest(
+export async function regenerateConnectionInviteLink(
   householdId: string,
-  connectionId: string
-): Promise<HouseholdConnectionRecord> {
+  inviteLinkId: string
+): Promise<ConnectionInviteLinkRecord> {
   try {
-    const res = await api.post<{ data: HouseholdConnectionApiRow }>(
-      `${API_PREFIX}/households/${householdId}/connections/${connectionId}/accept`,
+    const res = await api.post<unknown>(
+      `${API_PREFIX}/households/${householdId}/connections/invite-links/${inviteLinkId}/regenerate`,
       {}
     );
-    return mapConnection(res.data);
+    return mapConnectionInviteLink(unwrapInviteLinkRow(res));
   } catch (e) {
     throw new Error(extractApiErrorMessage(e));
   }
 }
 
-export async function rejectConnectionRequest(
-  householdId: string,
-  connectionId: string
-): Promise<HouseholdConnectionRecord> {
+export async function revokeConnectionInviteLink(householdId: string, inviteLinkId: string): Promise<void> {
+  try {
+    await api.delete<void>(
+      `${API_PREFIX}/households/${householdId}/connections/invite-links/${inviteLinkId}`
+    );
+  } catch (e) {
+    throw new Error(extractApiErrorMessage(e));
+  }
+}
+
+export async function acceptConnectionInviteLink(input: {
+  token: string;
+  householdId: string;
+  message?: string | null;
+}): Promise<HouseholdConnectionRecord> {
   try {
     const res = await api.post<{ data: HouseholdConnectionApiRow }>(
-      `${API_PREFIX}/households/${householdId}/connections/${connectionId}/reject`,
-      {}
+      `${API_PREFIX}/connections/invite-links/accept`,
+      {
+        token: input.token.trim(),
+        household_id: input.householdId,
+        ...(input.message?.trim() ? { message: input.message.trim() } : {}),
+      }
     );
     return mapConnection(res.data);
   } catch (e) {

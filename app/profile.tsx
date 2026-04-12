@@ -22,6 +22,7 @@ import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
 import { createUploadUrl, uploadFileToPresignedUrl } from '@/src/services/storage-api';
 import { getUserProfile, updateUserProfile } from '@/src/services/user-settings-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 export default function ProfileScreen() {
   const theme = useAppTheme();
@@ -39,16 +40,17 @@ export default function ProfileScreen() {
   const [savingPhoto, setSavingPhoto] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const profileReq = useRequestGeneration();
+
   useFocusEffect(
     useCallback(() => {
-      let cancelled = false;
-
-      (async () => {
+      const gen = profileReq.next();
+      void (async () => {
         setIsLoading(true);
         setLoadError(null);
         try {
           const profile = await getUserProfile();
-          if (cancelled) return;
+          if (!profileReq.isCurrent(gen)) return;
           setProfileUserId(profile.id);
           setName(profile.name);
           setUsername(profile.username ?? '');
@@ -60,18 +62,14 @@ export default function ProfileScreen() {
             profilePictureUrl: profile.profile_picture_url,
           });
         } catch (e) {
-          if (!cancelled) {
+          if (profileReq.isCurrent(gen)) {
             setLoadError(e instanceof Error ? e.message : 'Could not load profile.');
           }
         } finally {
-          if (!cancelled) setIsLoading(false);
+          if (profileReq.isCurrent(gen)) setIsLoading(false);
         }
       })();
-
-      return () => {
-        cancelled = true;
-      };
-    }, [patchSessionUser])
+    }, [patchSessionUser, profileReq])
   );
 
   const profileImageUrl = user?.profilePictureUrl;
@@ -249,7 +247,6 @@ export default function ProfileScreen() {
                 ) : null}
               </View>
             </View>
-            <Text style={styles.hint}>Uses a presigned upload to storage, then links the path on your profile.</Text>
           </View>
 
           <View style={styles.card}>
@@ -349,11 +346,6 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       fontSize: 18,
       fontWeight: '800',
       marginBottom: spacing.xs,
-    },
-    hint: {
-      color: theme.textSecondary,
-      fontSize: 13,
-      lineHeight: 20,
     },
     avatarRow: {
       flexDirection: 'row',

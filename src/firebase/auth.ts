@@ -1,6 +1,7 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { FirebaseApp } from 'firebase/app';
 import { getAuth, initializeAuth, type Auth, type Persistence } from 'firebase/auth';
+
+import { getSafeAsyncStorage } from '@/src/storage/safe-async-storage';
 
 const authByAppName = new Map<string, Auth>();
 
@@ -18,14 +19,15 @@ export function getFirebaseAuth(app: FirebaseApp): Auth {
     // Metro resolves `firebase/auth` to the RN build, which includes `getReactNativePersistence`.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('firebase/auth') as {
-      getReactNativePersistence?: (storage: typeof AsyncStorage) => unknown;
+      getReactNativePersistence?: (storage: NonNullable<ReturnType<typeof getSafeAsyncStorage>>) => unknown;
       initializeAuth: typeof initializeAuth;
       getAuth: typeof getAuth;
     };
 
-    if (typeof mod.getReactNativePersistence === 'function') {
+    const storage = getSafeAsyncStorage();
+    if (typeof mod.getReactNativePersistence === 'function' && storage) {
       auth = mod.initializeAuth(app, {
-        persistence: mod.getReactNativePersistence(AsyncStorage) as Persistence,
+        persistence: mod.getReactNativePersistence(storage) as Persistence,
       });
     } else {
       auth = mod.getAuth(app);

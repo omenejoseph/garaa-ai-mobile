@@ -19,8 +19,12 @@ export function AssigneePicker({ label, members, selectedMembershipId, onSelect,
 
   return (
     <View>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
+      {label.trim() ? <Text style={styles.fieldLabel}>{label}</Text> : null}
+      <ScrollView
+        horizontal
+        nestedScrollEnabled
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.pillRow}>
         <Pressable
           onPress={() => onSelect(null)}
           style={[styles.pill, selectedMembershipId === null && styles.pillActive]}>

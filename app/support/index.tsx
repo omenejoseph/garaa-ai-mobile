@@ -1,7 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -34,6 +34,7 @@ import {
   type SupportTicketRecord,
   type SupportTicketStatus,
 } from '@/src/services/support-tickets-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 type PendingCreateAttachment = SupportScreenshotPick & { key: string };
 
@@ -98,28 +99,39 @@ export default function SupportTicketsScreen() {
     });
   }, []);
 
+  const listReq = useRequestGeneration();
+
   const load = useCallback(async () => {
-    setError(null);
+    const gen = listReq.next();
+    if (listReq.isCurrent(gen)) {
+      setError(null);
+    }
     try {
       const { tickets: list } = await listSupportTickets({ perPage: 100 });
+      if (!listReq.isCurrent(gen)) return;
       setTickets(list);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load support requests.');
+      if (listReq.isCurrent(gen)) {
+        setError(e instanceof Error ? e.message : 'Could not load support requests.');
+      }
     }
-  }, []);
+  }, [listReq]);
+
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
       (async () => {
         setLoading(true);
-        await load();
+        await loadRef.current();
         if (!cancelled) setLoading(false);
       })();
       return () => {
         cancelled = true;
       };
-    }, [load])
+    }, [])
   );
 
   useLayoutEffect(() => {

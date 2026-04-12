@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type ComponentType,
 } from 'react';
@@ -15,7 +16,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
+import { navigateBackOrReplace } from '@/src/navigation/navigate-back-or-replace';
 import { getSummary, type SummaryRecord, type SummaryStructuredData } from '@/src/services/summaries-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 function sectionTitle(key: string): string {
   return key
@@ -114,12 +117,8 @@ export default function SummaryDetailScreen() {
   const summaryId = typeof id === 'string' ? id : '';
 
   const leaveSummary = useCallback(() => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-    router.replace('/user-summaries');
-  }, [router]);
+    navigateBackOrReplace(router, { navigation, fallback: '/user-summaries' });
+  }, [router, navigation]);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -132,34 +131,42 @@ export default function SummaryDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const summaryIdRef = useRef(summaryId);
+  summaryIdRef.current = summaryId;
+  const householdIdRef = useRef(
+    typeof household_id === 'string' && household_id.trim() ? household_id.trim() : undefined
+  );
+  householdIdRef.current =
+    typeof household_id === 'string' && household_id.trim() ? household_id.trim() : undefined;
+  const detailReq = useRequestGeneration();
+
   useEffect(() => {
     if (!summaryId) {
       setLoading(false);
       setError('Missing summary id.');
       return;
     }
-    let cancelled = false;
-    (async () => {
+    const targetId = summaryId;
+    const gen = detailReq.next();
+    void (async () => {
       setLoading(true);
       setError(null);
       try {
-        const hid =
-          typeof household_id === 'string' && household_id.trim() ? household_id.trim() : undefined;
-        const row = await getSummary(summaryId, hid ? { householdId: hid } : undefined);
-        if (!cancelled) setSummary(row);
+        const hid = householdIdRef.current;
+        const row = await getSummary(targetId, hid ? { householdId: hid } : undefined);
+        if (!detailReq.isCurrent(gen) || summaryIdRef.current !== targetId) return;
+        setSummary(row);
       } catch (e) {
-        if (!cancelled) {
-          setError(e instanceof Error ? e.message : 'Could not load summary.');
-          setSummary(null);
-        }
+        if (!detailReq.isCurrent(gen) || summaryIdRef.current !== targetId) return;
+        setError(e instanceof Error ? e.message : 'Could not load summary.');
+        setSummary(null);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (detailReq.isCurrent(gen) && summaryIdRef.current === targetId) {
+          setLoading(false);
+        }
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [summaryId, household_id]);
+  }, [summaryId, household_id, detailReq]);
 
   if (loading) {
     return (

@@ -31,7 +31,10 @@ ai-credits:
   get:
     tags: [User Settings]
     summary: Get AI credit balance
+    description: Returns the AI credit balance for the household identified by the `X-Household-Id` header. Credits are shared across all members of the household.
     operationId: getAiCredits
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
     responses:
       '200':
         description: AI credit balance

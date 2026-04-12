@@ -1,12 +1,14 @@
-import { useHeaderHeight } from '@react-navigation/elements';
+import { HeaderButton, useHeaderHeight } from '@react-navigation/elements';
+import FontAwesome5 from '@expo/vector-icons/FontAwesome5';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  InteractionManager,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -27,6 +29,8 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 const APPOINTMENT_TAB_STRIP_HEIGHT = 56;
 
 import { useAuth } from '@/src/auth/auth-context';
+import { ConnectionSearchFlatList } from '@/src/components/ConnectionSearchFlatList';
+import { MentionMessageComposer } from '@/src/components/MentionMessageComposer';
 import { minutesListToReminderRows, PerAppointmentReminderEditor } from '@/src/components/PerAppointmentReminderEditor';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
@@ -55,10 +59,17 @@ import {
   updateAppointmentReminderSettings,
   type AppointmentReminderSettings,
 } from '@/src/services/appointment-reminder-settings-api';
-import { getAppointment, type AppointmentRecord } from '@/src/services/appointments-api';
+import {
+  cancelAppointment,
+  deleteAppointment,
+  getAppointment,
+  type AppointmentRecord,
+} from '@/src/services/appointments-api';
 import { saveAppointmentIcsFile, shareAppointmentIcsFile } from '@/src/utils/appointment-ics-files';
+import type { RecurrenceScope } from '@/src/utils/recurrence';
+import { openWhatsAppChat } from '@/src/utils/whatsapp-open';
+import { buildMentionCandidatesFromParticipants, extractMentionUserIds } from '@/src/utils/message-mentions';
 import { listContacts, type ContactRecord } from '@/src/services/contacts-api';
-import { listConnections, type HouseholdConnectionRecord } from '@/src/services/connections-api';
 import { listHouseholdMembersDetailed, type HouseholdMember } from '@/src/services/members-api';
 import {
   createAppointmentMealPlan,
@@ -69,8 +80,8 @@ import {
   type MealPlanRecord,
 } from '@/src/services/meal-plans-api';
 import { ApiError } from '@/src/services/api';
+import type { HouseholdConnectionRecord } from '@/src/services/connections-api';
 import {
-  formatReadableMinutes,
   newReminderRowId,
   reminderRowsToSortedMinutesForAppointment,
   type ReminderIntervalRow,
@@ -85,7 +96,7 @@ import {
   type TaskRecord,
 } from '@/src/services/tasks-api';
 
-type TabKey = 'overview' | 'chat' | 'tasks' | 'people' | 'meals';
+type TabKey = 'overview' | 'chat' | 'tasks' | 'reminders' | 'participants' | 'meals';
 
 function formatWhen(iso: string): string {
   try {
@@ -110,22 +121,61 @@ function canWrite(members: HouseholdMember[], userId: string | undefined): boole
 
 function tabFromParam(t: string | undefined): TabKey {
   if (t === 'chat' || t === 'messages') return 'chat';
-  if (t === 'tasks' || t === 'people' || t === 'meals') return t;
+  if (t === 'tasks') return 'tasks';
+  if (t === 'reminders') return 'reminders';
+  if (t === 'people' || t === 'participants') return 'participants';
+  if (t === 'meals') return 'meals';
   return 'overview';
 }
 
-function formatReminderScheduleSummary(rs: AppointmentReminderSettings): string {
+/** One-line summary on the Reminders tab; full editing UX is there (expandable). */
+function formatReminderScheduleSummaryShort(rs: AppointmentReminderSettings): string {
   if (rs.isCustom && rs.reminderIntervals.length === 0) {
-    return 'Muted — no reminders for this appointment (including at start time).';
+    return 'Muted — no notifications for this event.';
   }
   if (rs.reminderIntervals.length === 0) {
-    return 'No lead-time reminders. You still get a notification when the event starts.';
+    return 'Notification when the event starts only.';
   }
-  const parts = [...rs.reminderIntervals]
-    .sort((a, b) => a - b)
-    .map((m) => formatReadableMinutes(m))
-    .join(', ');
-  return `${parts} before start. You also get a notification when the event starts.`;
+  const n = rs.reminderIntervals.length;
+  return `${n} lead-time reminder${n === 1 ? '' : 's'} + start time.`;
+}
+
+function formatAppointmentRangeCompact(
+  startsAt: string,
+  endsAt: string | null | undefined
+): { dateLine: string; timeLine: string } {
+  try {
+    const s = new Date(startsAt);
+    if (Number.isNaN(s.getTime())) return { dateLine: startsAt, timeLine: '' };
+    const dateLine = s.toLocaleDateString(undefined, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+    const optsTime = { hour: 'numeric', minute: '2-digit' } as const;
+    const startT = s.toLocaleTimeString(undefined, optsTime);
+    const e = endsAt?.trim() ? new Date(endsAt) : null;
+    if (!e || Number.isNaN(e.getTime())) {
+      return { dateLine, timeLine: startT };
+    }
+    const endT = e.toLocaleTimeString(undefined, optsTime);
+    if (endsAt && sameLocalCalendarDay(startsAt, endsAt)) {
+      return { dateLine, timeLine: `${startT} – ${endT}` };
+    }
+    return {
+      dateLine,
+      timeLine: `${startT} → ${e.toLocaleString(undefined, {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })}`,
+    };
+  } catch {
+    return { dateLine: startsAt, timeLine: '' };
+  }
 }
 
 function sameLocalCalendarDay(isoA: string, isoB: string): boolean {
@@ -137,6 +187,38 @@ function sameLocalCalendarDay(isoA: string, isoB: string): boolean {
     a.getMonth() === b.getMonth() &&
     a.getDate() === b.getDate()
   );
+}
+
+function digitsOnlyPhone(phone: string): string {
+  return phone.replace(/\D/g, '');
+}
+
+function kitPhoneDialable(phone: string | undefined | null): boolean {
+  return digitsOnlyPhone(phone ?? '').length >= 7;
+}
+
+function openKitCall(phone: string) {
+  const n = phone.replace(/\s/g, '');
+  if (!n) return;
+  void Linking.openURL(`tel:${n}`);
+}
+
+function openKitSms(phone: string) {
+  const d = digitsOnlyPhone(phone);
+  if (!d) return;
+  void Linking.openURL(`sms:${d}`);
+}
+
+function openKitWhatsApp(phone: string) {
+  void (async () => {
+    const ok = await openWhatsAppChat(phone);
+    if (!ok) {
+      Alert.alert(
+        'WhatsApp',
+        'Could not open WhatsApp for this number. Add country code (+…) or a valid local number for your region.'
+      );
+    }
+  })();
 }
 
 /** Pending tasks not already linked: no due date, or due on the same local day as the appointment start. */
@@ -186,7 +268,6 @@ export default function AppointmentDetailScreen() {
   const [loadingMeals, setLoadingMeals] = useState(false);
   const [appointmentTasks, setAppointmentTasks] = useState<TaskRecord[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(false);
-  const [connections, setConnections] = useState<HouseholdConnectionRecord[]>([]);
 
   const [modalUser, setModalUser] = useState(false);
   const [modalGuest, setModalGuest] = useState(false);
@@ -208,6 +289,7 @@ export default function AppointmentDetailScreen() {
   const [mealBusy, setMealBusy] = useState(false);
   const [modalAddTask, setModalAddTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [newTaskIsPrivate, setNewTaskIsPrivate] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
   const [modalAttachTasks, setModalAttachTasks] = useState(false);
   const [attachTaskCandidates, setAttachTaskCandidates] = useState<TaskRecord[]>([]);
@@ -221,12 +303,17 @@ export default function AppointmentDetailScreen() {
   const [kitAttachBusy, setKitAttachBusy] = useState(false);
   const [kitRowBusy, setKitRowBusy] = useState<string | null>(null);
   const [icsFileBusy, setIcsFileBusy] = useState<null | 'share' | 'save'>(null);
+  const [isDeletingAppointment, setIsDeletingAppointment] = useState(false);
   const [reminderSettings, setReminderSettings] = useState<AppointmentReminderSettings | null>(null);
   const [reminderSettingsFailed, setReminderSettingsFailed] = useState(false);
-  const [modalReminders, setModalReminders] = useState(false);
+  const [remindersEditorOpen, setRemindersEditorOpen] = useState(false);
   const [reminderEditRows, setReminderEditRows] = useState<ReminderIntervalRow[]>([]);
   const [reminderMuteAll, setReminderMuteAll] = useState(false);
+  const [reminderSeriesScope, setReminderSeriesScope] = useState<RecurrenceScope>('this');
   const [reminderSaving, setReminderSaving] = useState(false);
+  const [detailsMoreOpen, setDetailsMoreOpen] = useState(false);
+  const [kitSectionOpen, setKitSectionOpen] = useState(false);
+  const [kitListExpanded, setKitListExpanded] = useState(false);
 
   const writer = useMemo(() => canWrite(members, user?.id), [members, user?.id]);
 
@@ -235,9 +322,61 @@ export default function AppointmentDetailScreen() {
     [participants, user?.id]
   );
 
+  const appointmentMentionCandidates = useMemo(
+    () => buildMentionCandidatesFromParticipants(participants, user?.id),
+    [participants, user?.id]
+  );
+
+  const appointmentHasReminderSeries = useMemo(
+    () => Boolean(appointment?.seriesId || appointment?.isRecurring),
+    [appointment?.isRecurring, appointment?.seriesId]
+  );
+
+  const appointmentCancelled = appointment?.status === 'cancelled';
+  const canMutateAppointment = writer && !appointmentCancelled;
+
+  const openTaskCount = useMemo(
+    () => appointmentTasks.filter((t) => t.status === 'pending').length,
+    [appointmentTasks]
+  );
+  const pendingPeopleCount = useMemo(
+    () => participants.filter((p) => p.status === 'pending').length,
+    [participants]
+  );
+
+  const tabDefs = useMemo(
+    (): { key: TabKey; label: string; badge?: number }[] => [
+      { key: 'overview', label: 'Details' },
+      { key: 'chat', label: 'Chat' },
+      { key: 'tasks', label: 'Tasks', badge: openTaskCount > 0 ? openTaskCount : undefined },
+      { key: 'reminders', label: 'Reminders' },
+      { key: 'participants', label: 'Participants', badge: pendingPeopleCount > 0 ? pendingPeopleCount : undefined },
+      { key: 'meals', label: 'Meals', badge: mealPlans.length > 0 ? mealPlans.length : undefined },
+    ],
+    [openTaskCount, pendingPeopleCount, mealPlans.length]
+  );
+
+  /** Ignore stale responses when `id` changes mid-request or after unmount. */
+  const activeAppointmentIdRef = useRef(id);
+  activeAppointmentIdRef.current = id;
+
+  /** Tracks which secondary resources were loaded so silent `refreshAppointment` can re-sync them. */
+  const participantsLoadedRef = useRef(false);
+  const reminderSettingsLoadedRef = useRef(false);
+  const isFirstAppointmentFocusRef = useRef(true);
+  /** Last `{ id, tab }` for skipping duplicate loads vs `useFocusEffect` on first paint. */
+  const prevTabRouteRef = useRef<{ id: string; tab: TabKey } | null>(null);
+
   useEffect(() => {
     setTab(tabFromParam(typeof tabParam === 'string' ? tabParam : undefined));
   }, [tabParam]);
+
+  useEffect(() => {
+    setDetailsMoreOpen(false);
+    setKitSectionOpen(false);
+    setKitListExpanded(false);
+    setRemindersEditorOpen(false);
+  }, [id]);
 
   useEffect(() => {
     if (!modalUser) {
@@ -268,98 +407,190 @@ export default function AppointmentDetailScreen() {
     };
   }, [modalUser, inviteSearchQuery]);
 
-  const refreshAppointment = useCallback(async () => {
+  const refreshReminderSettings = useCallback(async () => {
+    if (!id || typeof id !== 'string') return;
+    const apptId = id;
+    try {
+      const rs = await getAppointmentReminderSettings(apptId, { householdId: viewerHouseholdId || null });
+      if (activeAppointmentIdRef.current !== apptId) return;
+      setReminderSettings(rs);
+      setReminderSettingsFailed(false);
+    } catch {
+      if (activeAppointmentIdRef.current !== apptId) return;
+      setReminderSettings((prev) => {
+        const keep = prev != null && prev.appointmentId === apptId ? prev : null;
+        queueMicrotask(() => setReminderSettingsFailed(keep == null));
+        return keep;
+      });
+    }
+  }, [id, viewerHouseholdId]);
+
+  const refreshParticipants = useCallback(async () => {
+    if (!id || typeof id !== 'string') return;
+    const apptId = id;
+    setLoadingParticipants(true);
+    try {
+      const next = await listAppointmentParticipants(apptId);
+      if (activeAppointmentIdRef.current !== apptId) return;
+      setParticipants(next);
+    } catch {
+      if (activeAppointmentIdRef.current !== apptId) return;
+      setParticipants([]);
+    } finally {
+      if (activeAppointmentIdRef.current === apptId) {
+        setLoadingParticipants(false);
+      }
+    }
+  }, [id]);
+
+  const refreshAppointment = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
     if (!id || typeof id !== 'string') {
-      setLoadError('Missing appointment.');
-      setAppointment(null);
-      setLoadingMain(false);
+      if (!silent) {
+        setLoadError('Missing appointment.');
+        setAppointment(null);
+        setLoadingMain(false);
+      }
       return;
     }
-    setLoadingMain(true);
-    setLoadError(null);
+    const apptId = id;
+    if (!silent) {
+      setLoadingMain(true);
+      setLoadError(null);
+    }
     try {
-      const row = await getAppointment(id, { householdId: viewerHouseholdId || null });
+      const row = await getAppointment(apptId, { householdId: viewerHouseholdId || null });
+      if (activeAppointmentIdRef.current !== apptId) return;
       setAppointment(row);
       if (viewerHouseholdId) {
         const mem = await listHouseholdMembersDetailed(viewerHouseholdId);
+        if (activeAppointmentIdRef.current !== apptId) return;
         setMembers(mem);
       } else {
         setMembers([]);
       }
-      try {
-        setParticipants(await listAppointmentParticipants(id));
-      } catch {
-        setParticipants([]);
-      }
-      try {
-        const rs = await getAppointmentReminderSettings(id, { householdId: viewerHouseholdId || null });
-        setReminderSettings(rs);
-        setReminderSettingsFailed(false);
-      } catch {
-        setReminderSettings(null);
-        setReminderSettingsFailed(true);
+      if (silent) {
+        if (participantsLoadedRef.current) void refreshParticipants();
+        if (reminderSettingsLoadedRef.current) void refreshReminderSettings();
       }
     } catch (e) {
+      if (activeAppointmentIdRef.current !== apptId) return;
+      if (silent) {
+        Alert.alert('Could not refresh', e instanceof Error ? e.message : 'Try again.');
+        return;
+      }
       setAppointment(null);
       setReminderSettings(null);
       setReminderSettingsFailed(false);
       setLoadError(e instanceof Error ? e.message : 'Could not load appointment.');
     } finally {
-      setLoadingMain(false);
+      if (activeAppointmentIdRef.current === apptId && !silent) {
+        setLoadingMain(false);
+      }
     }
-  }, [id, viewerHouseholdId]);
+  }, [id, viewerHouseholdId, refreshReminderSettings, refreshParticipants]);
 
   const refreshMessages = useCallback(async () => {
     if (!id || typeof id !== 'string') return;
+    const apptId = id;
     setLoadingMessages(true);
     try {
-      const { messages: m } = await listAppointmentMessages(id, { perPage: 100 });
+      const { messages: m } = await listAppointmentMessages(apptId, { perPage: 100 });
+      if (activeAppointmentIdRef.current !== apptId) return;
       setMessages(m);
     } catch {
+      if (activeAppointmentIdRef.current !== apptId) return;
       setMessages([]);
     } finally {
-      setLoadingMessages(false);
-    }
-  }, [id]);
-
-  const refreshParticipants = useCallback(async () => {
-    if (!id || typeof id !== 'string') return;
-    setLoadingParticipants(true);
-    try {
-      setParticipants(await listAppointmentParticipants(id));
-    } catch {
-      setParticipants([]);
-    } finally {
-      setLoadingParticipants(false);
+      if (activeAppointmentIdRef.current === apptId) {
+        setLoadingMessages(false);
+      }
     }
   }, [id]);
 
   const refreshMeals = useCallback(async () => {
     if (!id || typeof id !== 'string') return;
+    const apptId = id;
     setLoadingMeals(true);
     try {
-      setMealPlans(await listAppointmentMealPlans(id));
+      const plans = await listAppointmentMealPlans(apptId);
+      if (activeAppointmentIdRef.current !== apptId) return;
+      setMealPlans(plans);
     } catch {
+      if (activeAppointmentIdRef.current !== apptId) return;
       setMealPlans([]);
     } finally {
-      setLoadingMeals(false);
+      if (activeAppointmentIdRef.current === apptId) {
+        setLoadingMeals(false);
+      }
     }
   }, [id]);
 
   const refreshTasks = useCallback(async () => {
     if (!id || typeof id !== 'string') return;
+    const apptId = id;
     setLoadingTasks(true);
     try {
-      setAppointmentTasks(await listTasksForAppointment(id));
+      const rows = await listTasksForAppointment(apptId);
+      if (activeAppointmentIdRef.current !== apptId) return;
+      setAppointmentTasks(rows);
     } catch {
+      if (activeAppointmentIdRef.current !== apptId) return;
       setAppointmentTasks([]);
     } finally {
-      setLoadingTasks(false);
+      if (activeAppointmentIdRef.current === apptId) {
+        setLoadingTasks(false);
+      }
     }
   }, [id]);
 
+  const loadTabData = useCallback(
+    (t: TabKey) => {
+      switch (t) {
+        case 'overview': {
+          /** Details tab only needs people for the invite banner; reminder copy lives on Reminders tab. */
+          const apptId = id;
+          if (typeof apptId !== 'string') return;
+          void InteractionManager.runAfterInteractions(() => {
+            if (activeAppointmentIdRef.current !== apptId) return;
+            participantsLoadedRef.current = true;
+            void refreshParticipants();
+          });
+          break;
+        }
+        case 'chat':
+          participantsLoadedRef.current = true;
+          void refreshParticipants();
+          void refreshMessages();
+          break;
+        case 'tasks':
+          void refreshTasks();
+          break;
+        case 'reminders':
+          reminderSettingsLoadedRef.current = true;
+          void refreshReminderSettings();
+          break;
+        case 'participants':
+          participantsLoadedRef.current = true;
+          void refreshParticipants();
+          break;
+        case 'meals':
+          void refreshMeals();
+          break;
+      }
+    },
+    [id, refreshParticipants, refreshReminderSettings, refreshMessages, refreshTasks, refreshMeals]
+  );
+
+  useEffect(() => {
+    participantsLoadedRef.current = false;
+    reminderSettingsLoadedRef.current = false;
+    isFirstAppointmentFocusRef.current = true;
+    prevTabRouteRef.current = null;
+  }, [id]);
+
   const openAttachTasksPicker = useCallback(async () => {
-    if (!id || typeof id !== 'string' || !writer || !appointment) return;
+    if (!id || typeof id !== 'string' || !canMutateAppointment || !appointment) return;
     setModalAttachTasks(true);
     setAttachTaskSelected({});
     setAttachTaskCandidates([]);
@@ -373,10 +604,10 @@ export default function AppointmentDetailScreen() {
     } finally {
       setLoadingAttachCandidates(false);
     }
-  }, [id, writer, appointment, appointmentTasks]);
+  }, [id, canMutateAppointment, appointment, appointmentTasks]);
 
   const openKitAttachPicker = useCallback(async () => {
-    if (!id || typeof id !== 'string' || !writer || !appointment) return;
+    if (!id || typeof id !== 'string' || !canMutateAppointment || !appointment) return;
     setModalKitAttach(true);
     setKitPickSelected({});
     setKitPickLoading(true);
@@ -392,11 +623,114 @@ export default function AppointmentDetailScreen() {
     } finally {
       setKitPickLoading(false);
     }
-  }, [id, writer, appointment, viewerHouseholdId]);
+  }, [id, canMutateAppointment, appointment, viewerHouseholdId]);
+
+  const requestCancelAppointmentFromDetail = useCallback(() => {
+    if (!id || typeof id !== 'string' || !appointment) return;
+    if (!writer || appointment.isFromConnection) {
+      Alert.alert('Not allowed', 'You cannot cancel this appointment.');
+      return;
+    }
+    if (appointment.isExternal) {
+      Alert.alert('Cannot cancel', 'Imported events must be cancelled in the source calendar.');
+      return;
+    }
+    if (appointment.status === 'cancelled') {
+      return;
+    }
+
+    const run = async (scope?: RecurrenceScope) => {
+      try {
+        await cancelAppointment(id, scope, { householdId: viewerHouseholdId || null });
+        await refreshAppointment();
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) {
+          Alert.alert(
+            'Cannot cancel',
+            'This event may be synced from another calendar or already cancelled.'
+          );
+        } else {
+          Alert.alert('Unable to cancel', e instanceof Error ? e.message : 'Request failed.');
+        }
+      }
+    };
+
+    if (!appointment.isRecurring) {
+      Alert.alert('Cancel this event?', 'It will stay on your calendar as cancelled.', [
+        { text: 'No', style: 'cancel' },
+        { text: 'Cancel event', style: 'destructive', onPress: () => void run() },
+      ]);
+      return;
+    }
+
+    Alert.alert('Cancel recurring event?', `Choose how to cancel “${appointment.title}”.`, [
+      { text: 'Back', style: 'cancel' },
+      { text: 'This only', onPress: () => void run('this') },
+      {
+        text: 'More…',
+        onPress: () =>
+          Alert.alert('Cancel scope', undefined, [
+            { text: 'Back', style: 'cancel' },
+            { text: 'This & future', onPress: () => void run('this_and_future') },
+            { text: 'Entire series', style: 'destructive', onPress: () => void run('all') },
+          ]),
+      },
+    ]);
+  }, [id, appointment, writer, viewerHouseholdId, refreshAppointment]);
+
+  const requestDeleteAppointmentFromDetail = useCallback(() => {
+    if (!id || typeof id !== 'string' || !appointment || isDeletingAppointment) return;
+    if (!writer || appointment.isFromConnection) {
+      Alert.alert('Not allowed', 'You cannot delete this appointment.');
+      return;
+    }
+    if (appointment.isExternal) {
+      Alert.alert('Cannot delete', 'Imported events must be removed in the source calendar.');
+      return;
+    }
+
+    const run = async (scope?: RecurrenceScope) => {
+      try {
+        setIsDeletingAppointment(true);
+        await deleteAppointment(id, scope, { householdId: viewerHouseholdId || null });
+        router.replace('/(tabs)/planner');
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 403) {
+          Alert.alert('Delete', 'You do not have permission to delete this appointment.');
+        } else {
+          Alert.alert('Unable to delete', e instanceof Error ? e.message : 'Request failed.');
+        }
+      } finally {
+        setIsDeletingAppointment(false);
+      }
+    };
+
+    if (!appointment.isRecurring) {
+      Alert.alert('Delete this event?', 'This permanently removes it from your calendar.', [
+        { text: 'No', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => void run() },
+      ]);
+      return;
+    }
+
+    Alert.alert('Delete recurring event?', `Choose how to delete “${appointment.title}”.`, [
+      { text: 'Back', style: 'cancel' },
+      { text: 'This only', style: 'destructive', onPress: () => void run('this') },
+      {
+        text: 'More…',
+        onPress: () =>
+          Alert.alert('Delete scope', undefined, [
+            { text: 'Back', style: 'cancel' },
+            { text: 'This & future', style: 'destructive', onPress: () => void run('this_and_future') },
+            { text: 'Entire series', style: 'destructive', onPress: () => void run('all') },
+          ]),
+      },
+    ]);
+  }, [id, appointment, writer, isDeletingAppointment, viewerHouseholdId, router]);
 
   const onSetContactReached = useCallback(
     async (contactId: string, reachedNext: boolean) => {
-      if (!id || typeof id !== 'string') return;
+      if (!id || typeof id !== 'string' || !canMutateAppointment) return;
       setKitRowBusy(contactId);
       try {
         if (reachedNext) {
@@ -408,63 +742,57 @@ export default function AppointmentDetailScreen() {
             householdId: viewerHouseholdId || null,
           });
         }
-        await refreshAppointment();
+        await refreshAppointment({ silent: true });
       } catch (e) {
         Alert.alert('Keep in touch', e instanceof Error ? e.message : 'Could not update.');
       } finally {
         setKitRowBusy(null);
       }
     },
-    [id, viewerHouseholdId, refreshAppointment]
+    [id, canMutateAppointment, viewerHouseholdId, refreshAppointment]
   );
 
   const chatData = useMemo(() => [...messages].reverse(), [messages]);
 
-  useFocusEffect(
-    useCallback(() => {
-      void refreshAppointment();
-    }, [refreshAppointment])
-  );
+  const refreshAppointmentRef = useRef(refreshAppointment);
+  refreshAppointmentRef.current = refreshAppointment;
+  const loadTabDataRef = useRef(loadTabData);
+  loadTabDataRef.current = loadTabData;
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
 
   useFocusEffect(
     useCallback(() => {
-      if (tab === 'chat') void refreshMessages();
-      if (tab === 'tasks') void refreshTasks();
-      if (tab === 'people') void refreshParticipants();
-      if (tab === 'meals') void refreshMeals();
-    }, [tab, refreshMessages, refreshTasks, refreshParticipants, refreshMeals])
+      const firstFocus = isFirstAppointmentFocusRef.current;
+      isFirstAppointmentFocusRef.current = false;
+      void refreshAppointmentRef.current({ silent: !firstFocus });
+      loadTabDataRef.current(tabRef.current);
+    }, [])
   );
 
+  /**
+   * Load panel data when switching tabs or opening a different appointment in-place. The first run
+   * is skipped so work isn’t duplicated with `useFocusEffect` on initial mount.
+   */
   useEffect(() => {
-    if (!viewerHouseholdId || !writer) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { connections: c } = await listConnections(viewerHouseholdId, { perPage: 100 });
-        if (!cancelled) setConnections(c.filter((x) => x.status === 'accepted'));
-      } catch {
-        if (!cancelled) setConnections([]);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [viewerHouseholdId, writer, tab]);
-
-  useLayoutEffect(() => {
-    const title = appointment?.title
-      ? appointment.title.length > 42
-        ? `${appointment.title.slice(0, 40)}…`
-        : appointment.title
-      : 'Appointment';
-    navigation.setOptions({ title });
-  }, [navigation, appointment?.title]);
+    if (!id || typeof id !== 'string') return;
+    const prev = prevTabRouteRef.current;
+    const next = { id, tab };
+    prevTabRouteRef.current = next;
+    if (!prev) return;
+    const idChanged = prev.id !== id;
+    const tabChanged = prev.tab !== tab;
+    if (!idChanged && !tabChanged) return;
+    void loadTabData(tab);
+  }, [id, tab, loadTabData]);
 
   async function onSendMessage() {
     if (!id || typeof id !== 'string' || !messageDraft.trim() || sendingMessage) return;
+    const body = messageDraft.trim();
     try {
       setSendingMessage(true);
-      await sendAppointmentMessage(id, messageDraft.trim());
+      const mentionIds = extractMentionUserIds(body, appointmentMentionCandidates).filter((uid) => uid !== user?.id);
+      await sendAppointmentMessage(id, body, mentionIds.length ? mentionIds : undefined);
       setMessageDraft('');
       await refreshMessages();
     } catch (e) {
@@ -517,9 +845,13 @@ export default function AppointmentDetailScreen() {
     if (!id || typeof id !== 'string' || !newTaskTitle.trim() || creatingTask) return;
     try {
       setCreatingTask(true);
-      await createTaskForAppointment(id, { title: newTaskTitle.trim() });
+      await createTaskForAppointment(id, {
+        title: newTaskTitle.trim(),
+        isPrivate: newTaskIsPrivate || undefined,
+      });
       setModalAddTask(false);
       setNewTaskTitle('');
+      setNewTaskIsPrivate(false);
       await refreshTasks();
     } catch (e) {
       if (e instanceof ApiError && e.status === 422) {
@@ -546,27 +878,45 @@ export default function AppointmentDetailScreen() {
     }
   }
 
-  function openReminderEditModal() {
-    if (!reminderSettings || !id || typeof id !== 'string') return;
-    const muted = reminderSettings.isCustom && reminderSettings.reminderIntervals.length === 0;
-    setReminderMuteAll(muted);
-    setReminderEditRows(
-      !muted && reminderSettings.reminderIntervals.length > 0
-        ? minutesListToReminderRows(reminderSettings.reminderIntervals)
-        : [{ id: newReminderRowId(), amount: '15', unit: 'minutes' }]
-    );
-    setModalReminders(true);
+  function openReminderEditor() {
+    if (!id || typeof id !== 'string') return;
+    if (reminderSettings) {
+      const muted = reminderSettings.isCustom && reminderSettings.reminderIntervals.length === 0;
+      setReminderMuteAll(muted);
+      setReminderEditRows(
+        !muted && reminderSettings.reminderIntervals.length > 0
+          ? minutesListToReminderRows(reminderSettings.reminderIntervals)
+          : [{ id: newReminderRowId(), amount: '15', unit: 'minutes' }]
+      );
+    } else {
+      setReminderMuteAll(false);
+      setReminderEditRows([{ id: newReminderRowId(), amount: '15', unit: 'minutes' }]);
+    }
+    setReminderSeriesScope('this');
+    setRemindersEditorOpen(true);
   }
 
-  async function saveReminderSettingsFromModal() {
+  function closeReminderEditor() {
+    if (!reminderSaving) setRemindersEditorOpen(false);
+  }
+
+  async function saveReminderSettings() {
     if (!id || typeof id !== 'string') return;
     const household = viewerHouseholdId || null;
     if (reminderMuteAll) {
       try {
         setReminderSaving(true);
-        await updateAppointmentReminderSettings(id, { reminderIntervals: [] }, { householdId: household });
-        setModalReminders(false);
-        await refreshAppointment();
+        const updated = await updateAppointmentReminderSettings(
+          id,
+          {
+            reminderIntervals: [],
+            ...(appointmentHasReminderSeries ? { scope: reminderSeriesScope } : {}),
+          },
+          { householdId: household }
+        );
+        setReminderSettings(updated);
+        setReminderSettingsFailed(false);
+        setRemindersEditorOpen(false);
       } catch (e) {
         if (e instanceof ApiError && e.status === 403) {
           Alert.alert('Reminders', 'Only owners and partners can change reminder settings.');
@@ -585,9 +935,17 @@ export default function AppointmentDetailScreen() {
     }
     try {
       setReminderSaving(true);
-      await updateAppointmentReminderSettings(id, { reminderIntervals: built.minutes }, { householdId: household });
-      setModalReminders(false);
-      await refreshAppointment();
+      const updated = await updateAppointmentReminderSettings(
+        id,
+        {
+          reminderIntervals: built.minutes,
+          ...(appointmentHasReminderSeries ? { scope: reminderSeriesScope } : {}),
+        },
+        { householdId: household }
+      );
+      setReminderSettings(updated);
+      setReminderSettingsFailed(false);
+      setRemindersEditorOpen(false);
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) {
         Alert.alert('Reminders', 'Only owners and partners can change reminder settings.');
@@ -612,9 +970,12 @@ export default function AppointmentDetailScreen() {
             void (async () => {
               try {
                 setReminderSaving(true);
-                await resetAppointmentReminderSettings(id, { householdId: viewerHouseholdId || null });
-                setModalReminders(false);
-                await refreshAppointment();
+                await resetAppointmentReminderSettings(id, {
+                  householdId: viewerHouseholdId || null,
+                  ...(appointmentHasReminderSeries ? { scope: reminderSeriesScope } : {}),
+                });
+                setRemindersEditorOpen(false);
+                await refreshReminderSettings();
               } catch (e) {
                 if (e instanceof ApiError && e.status === 403) {
                   Alert.alert('Reminders', 'Only owners and partners can reset reminder settings.');
@@ -638,13 +999,83 @@ export default function AppointmentDetailScreen() {
     setMealName(`${appointment.title} meals`);
   }
 
-  const tabs: { key: TabKey; label: string }[] = [
-    { key: 'overview', label: 'Details' },
-    { key: 'chat', label: 'Chat' },
-    { key: 'tasks', label: 'Tasks' },
-    { key: 'people', label: 'People' },
-    { key: 'meals', label: 'Meals' },
-  ];
+  const presentAddToCalendarMenu = useCallback(() => {
+    if (!id || typeof id !== 'string' || !appointment || icsFileBusy) return;
+    Alert.alert(
+      'Add to calendar',
+      'Export this event as an .ics file for another app.',
+      [
+        {
+          text: 'Share…',
+          onPress: () =>
+            void (async () => {
+              try {
+                setIcsFileBusy('share');
+                await shareAppointmentIcsFile({
+                  appointmentId: id,
+                  title: appointment.title,
+                  householdId: viewerHouseholdId || null,
+                });
+              } catch (e) {
+                Alert.alert('Share', e instanceof Error ? e.message : 'Could not share calendar file.');
+              } finally {
+                setIcsFileBusy(null);
+              }
+            })(),
+        },
+        {
+          text: 'Save file',
+          onPress: () =>
+            void (async () => {
+              try {
+                setIcsFileBusy('save');
+                await saveAppointmentIcsFile({
+                  appointmentId: id,
+                  title: appointment.title,
+                  householdId: viewerHouseholdId || null,
+                });
+              } catch (e) {
+                Alert.alert('Save', e instanceof Error ? e.message : 'Could not save calendar file.');
+              } finally {
+                setIcsFileBusy(null);
+              }
+            })(),
+        },
+        { text: 'Cancel', style: 'cancel' },
+      ]
+    );
+  }, [id, appointment, viewerHouseholdId, icsFileBusy]);
+
+  useLayoutEffect(() => {
+    const title = appointment?.title
+      ? appointment.title.length > 42
+        ? `${appointment.title.slice(0, 40)}…`
+        : appointment.title
+      : 'Appointment';
+    const canEditAppointment = Boolean(
+      writer &&
+        appointment &&
+        !appointment.isFromConnection &&
+        appointment.status !== 'cancelled' &&
+        id &&
+        typeof id === 'string'
+    );
+    navigation.setOptions({
+      title,
+      headerRight: canEditAppointment
+        ? () => (
+            <HeaderButton
+              onPress={() => router.push(`/appointments/${id}/edit`)}
+              accessibilityLabel="Edit appointment"
+              pressColor="transparent"
+              pressOpacity={0.65}
+              style={{ borderRadius: 0, backgroundColor: 'transparent' }}>
+              <Text style={{ color: theme.brand, fontWeight: '700', fontSize: 16 }}>Edit</Text>
+            </HeaderButton>
+          )
+        : undefined,
+    });
+  }, [navigation, appointment, appointment?.title, writer, id, router, theme.brand]);
 
   if (loadingMain) {
     return (
@@ -672,12 +1103,17 @@ export default function AppointmentDetailScreen() {
           style={styles.tabStripScroll}
           contentContainerStyle={styles.tabRow}
           keyboardShouldPersistTaps="handled">
-          {tabs.map((t) => (
+          {tabDefs.map((t) => (
             <Pressable
               key={t.key}
               onPress={() => setTab(t.key)}
               style={[styles.tabChip, tab === t.key && styles.tabChipActive]}>
               <Text style={[styles.tabChipText, tab === t.key && styles.tabChipTextActive]}>{t.label}</Text>
+              {t.badge != null && t.badge > 0 ? (
+                <View style={styles.tabChipBadge}>
+                  <Text style={styles.tabChipBadgeText}>{t.badge > 99 ? '99+' : t.badge}</Text>
+                </View>
+              ) : null}
             </Pressable>
           ))}
         </ScrollView>
@@ -688,6 +1124,12 @@ export default function AppointmentDetailScreen() {
           style={styles.tabPanel}
           contentContainerStyle={styles.bodyScroll}
           keyboardShouldPersistTaps="handled">
+          {loadingParticipants && participants.length === 0 ? (
+            <View style={styles.overviewLazyRow} accessibilityLabel="Loading people and invites">
+              <ActivityIndicator color={theme.brand} size="small" />
+              <Text style={styles.meta}>Loading people & invites…</Text>
+            </View>
+          ) : null}
           {myParticipant?.status === 'pending' ? (
             <View style={styles.banner}>
               <Text style={styles.bannerTitle}>You&apos;re invited</Text>
@@ -702,8 +1144,33 @@ export default function AppointmentDetailScreen() {
               </View>
             </View>
           ) : null}
+          {appointmentCancelled ? (
+            <View style={styles.cancelledBanner}>
+              <Text style={styles.cancelledBannerTitle}>Cancelled</Text>
+              <Text style={styles.cancelledBannerSub}>
+                This event is cancelled but kept here so you can still read chat, tasks, and history.
+              </Text>
+            </View>
+          ) : null}
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>{appointment.title}</Text>
+            <View style={styles.detailsCardTopRow}>
+              <View style={styles.detailsCardTitleBlock}>
+                <Text style={[styles.cardTitle, appointmentCancelled && styles.cardTitleCancelled]}>
+                  {appointment.title}
+                </Text>
+                {appointmentCancelled ? (
+                  <Text style={[styles.cancelledPill, styles.cancelledPillBelowTitle]}>Cancelled</Text>
+                ) : null}
+              </View>
+              <Pressable
+                onPress={presentAddToCalendarMenu}
+                disabled={icsFileBusy !== null}
+                style={[styles.detailsCardShareBtn, icsFileBusy !== null && styles.icsActionBtnDisabled]}
+                accessibilityRole="button"
+                accessibilityLabel="Add to calendar, share or save">
+                <MaterialIcons name="share" size={22} color={theme.brand} />
+              </Pressable>
+            </View>
             {appointment.type === 'holiday' || appointment.isExternal ? (
               <View style={styles.sourcePillRow}>
                 {appointment.type === 'holiday' ? (
@@ -714,190 +1181,244 @@ export default function AppointmentDetailScreen() {
                 ) : null}
               </View>
             ) : null}
-            <Text style={styles.meta}>Starts {formatWhen(appointment.startsAt)}</Text>
-            {appointment.endsAt ? <Text style={styles.meta}>Ends {formatWhen(appointment.endsAt)}</Text> : null}
-            {appointment.location ? <Text style={styles.meta}>📍 {appointment.location}</Text> : null}
-            {appointment.notes ? <Text style={styles.notes}>{appointment.notes}</Text> : null}
-            {appointment.owner ? (
-              <Text style={styles.meta}>
-                {appointment.owner.name} · {appointment.owner.email}
-              </Text>
-            ) : null}
-            <View style={styles.quickNav}>
-              <Pressable onPress={() => setTab('chat')} style={styles.quickNavBtn}>
-                <MaterialIcons name="chat-bubble-outline" size={20} color="#111827" />
-                <Text style={styles.quickNavBtnText}>Chat</Text>
-              </Pressable>
-              <Pressable onPress={() => setTab('tasks')} style={styles.quickNavBtn}>
-                <MaterialIcons name="checklist" size={20} color="#111827" />
-                <Text style={styles.quickNavBtnText}>Tasks</Text>
-              </Pressable>
-            </View>
-            <Pressable onPress={() => router.push('/(tabs)/planner')} style={styles.plannerBtn}>
-              <MaterialIcons name="calendar-month" size={20} color="#111827" />
-              <Text style={styles.plannerBtnText}>Open planner</Text>
-            </Pressable>
-            <View style={styles.icsActionsRow}>
-              <Pressable
-                onPress={() =>
-                  void (async () => {
-                    if (!id || typeof id !== 'string' || icsFileBusy) return;
-                    try {
-                      setIcsFileBusy('share');
-                      await shareAppointmentIcsFile({
-                        appointmentId: id,
-                        title: appointment.title,
-                        householdId: viewerHouseholdId || null,
-                      });
-                    } catch (e) {
-                      Alert.alert('Share', e instanceof Error ? e.message : 'Could not share calendar file.');
-                    } finally {
-                      setIcsFileBusy(null);
-                    }
-                  })()
-                }
-                disabled={icsFileBusy !== null}
-                style={[styles.icsShareBtn, icsFileBusy !== null && styles.icsActionBtnDisabled]}>
-                <MaterialIcons name="share" size={20} color="#111827" />
-                <Text style={styles.icsShareBtnText}>{icsFileBusy === 'share' ? 'Preparing…' : 'Share .ics'}</Text>
-              </Pressable>
-              <Pressable
-                onPress={() =>
-                  void (async () => {
-                    if (!id || typeof id !== 'string' || icsFileBusy) return;
-                    try {
-                      setIcsFileBusy('save');
-                      await saveAppointmentIcsFile({
-                        appointmentId: id,
-                        title: appointment.title,
-                        householdId: viewerHouseholdId || null,
-                      });
-                    } catch (e) {
-                      Alert.alert('Save', e instanceof Error ? e.message : 'Could not save calendar file.');
-                    } finally {
-                      setIcsFileBusy(null);
-                    }
-                  })()
-                }
-                disabled={icsFileBusy !== null}
-                style={[styles.icsSaveBtn, icsFileBusy !== null && styles.icsActionBtnDisabled]}>
-                <MaterialIcons name="download" size={20} color={theme.textPrimary} />
-                <Text style={styles.icsSaveBtnText}>{icsFileBusy === 'save' ? 'Saving…' : 'Save file'}</Text>
-              </Pressable>
-            </View>
-          </View>
-          {!reminderSettingsFailed && reminderSettings ? (
-            <View style={styles.card}>
-              <View style={styles.reminderTitleRow}>
-                <Text style={styles.cardTitle}>Reminders</Text>
-                {reminderSettings.isCustom ? (
-                  <Text style={styles.reminderCustomBadge}>Customized</Text>
-                ) : (
-                  <Text style={styles.reminderDefaultBadge}>Default</Text>
-                )}
+            {(() => {
+              const range = formatAppointmentRangeCompact(appointment.startsAt, appointment.endsAt);
+              return (
+                <View style={styles.heroWhenBlock}>
+                  <Text style={styles.heroDateLine}>{range.dateLine}</Text>
+                  {range.timeLine ? <Text style={styles.heroTimeLine}>{range.timeLine}</Text> : null}
+                </View>
+              );
+            })()}
+            {appointment.location ? (
+              <View style={styles.heroLocationRow}>
+                <MaterialIcons name="place" size={18} color={theme.textSecondary} style={styles.heroLocationIcon} />
+                <Text style={styles.meta}>{appointment.location}</Text>
               </View>
-              <Text style={styles.meta}>{formatReminderScheduleSummary(reminderSettings)}</Text>
-              <Text style={styles.reminderHintMuted}>
-                Global notification settings can turn all appointment reminders off. Empty custom schedule mutes this
-                event completely.
-              </Text>
-              {writer ? (
-                <Pressable onPress={() => openReminderEditModal()} style={[styles.secondaryBtn, styles.reminderEditBtn]}>
-                  <MaterialIcons name="notifications-active" size={18} color={theme.brand} />
-                  <Text style={styles.secondaryBtnText}>Edit reminders</Text>
+            ) : null}
+            {writer &&
+            !appointment.isFromConnection &&
+            !appointment.isExternal &&
+            appointment.status === 'scheduled' ? (
+              <View style={styles.cancelEventRow}>
+                <Pressable
+                  onPress={() => requestCancelAppointmentFromDetail()}
+                  style={[styles.cancelEventBtn, styles.cancelEventBtnGrow]}
+                  disabled={isDeletingAppointment}>
+                  <MaterialIcons name="event-busy" size={18} color="#B91C1C" />
+                  <Text style={styles.cancelEventBtnText}>Cancel event</Text>
                 </Pressable>
-              ) : null}
-            </View>
-          ) : null}
+                <Pressable
+                  onPress={requestDeleteAppointmentFromDetail}
+                  disabled={isDeletingAppointment}
+                  style={[styles.deleteEventIconBtn, isDeletingAppointment && styles.deleteEventIconBtnDisabled]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete appointment">
+                  <MaterialIcons name="delete-outline" size={24} color="#F87171" />
+                </Pressable>
+              </View>
+            ) : null}
+            {appointment.notes?.trim() || appointment.owner ? (
+              <>
+                <Pressable
+                  onPress={() => setDetailsMoreOpen((o) => !o)}
+                  style={styles.moreAboutToggle}
+                  accessibilityRole="button"
+                  accessibilityLabel={detailsMoreOpen ? 'Hide event details' : 'Show event details'}>
+                  <MaterialIcons
+                    name={detailsMoreOpen ? 'expand-less' : 'expand-more'}
+                    size={22}
+                    color={theme.textSecondary}
+                  />
+                  <Text style={styles.moreAboutToggleText}>Notes & organizer</Text>
+                </Pressable>
+                {detailsMoreOpen ? (
+                  <View style={styles.moreAboutBody}>
+                    {appointment.notes?.trim() ? <Text style={styles.notes}>{appointment.notes}</Text> : null}
+                    {appointment.owner ? (
+                      <Text style={styles.meta}>
+                        Organizer · {appointment.owner.name}
+                        {appointment.owner.email ? ` · ${appointment.owner.email}` : ''}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+              </>
+            ) : null}
+          </View>
           {appointment.type === 'keep_in_touch' ||
           (appointment.contacts && appointment.contacts.length > 0) ? (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>Keep in touch</Text>
-              <Text style={styles.meta}>
-                Check people off when you&apos;ve called, texted, or messaged them.
-              </Text>
-              {writer ? (
-                <Pressable
-                  onPress={() => void openKitAttachPicker()}
-                  style={[styles.secondaryBtn, styles.kitAddBtn]}>
-                  <Text style={styles.secondaryBtnText}>Add contacts</Text>
-                </Pressable>
-              ) : null}
-              {appointment.contacts && appointment.contacts.length > 0 ? (
-                appointment.contacts.map((c) => (
-                  <View key={c.id} style={styles.kitContactRow}>
-                    <View style={styles.kitContactMain}>
-                      <Text style={styles.personName}>{c.name}</Text>
-                      <View style={styles.kitLinks}>
-                        {c.phone ? (
-                          <Pressable
-                            onPress={() => void Linking.openURL(`tel:${c.phone!.replace(/\s/g, '')}`)}>
-                            <Text style={styles.kitLinkText}>{c.phone}</Text>
-                          </Pressable>
-                        ) : null}
-                        {c.email ? (
-                          <Pressable
-                            onPress={() => void Linking.openURL(`mailto:${encodeURIComponent(c.email!)}`)}>
-                            <Text style={styles.kitLinkText}>{c.email}</Text>
-                          </Pressable>
-                        ) : null}
-                      </View>
-                      {c.pivotNotes ? <Text style={styles.meta}>{c.pivotNotes}</Text> : null}
-                      <View style={styles.kitReachRow}>
-                        <Text style={styles.kitReachLabel}>Reached</Text>
-                        <Switch
-                          value={Boolean(c.contactedAt)}
-                          disabled={!writer || kitRowBusy === c.id}
-                          onValueChange={(v: boolean) => void onSetContactReached(c.id, v)}
-                          trackColor={{ false: theme.border, true: 'rgba(245, 200, 66, 0.35)' }}
-                          thumbColor={c.contactedAt ? theme.brand : theme.surfaceAlt}
-                        />
-                      </View>
-                    </View>
-                    {writer ? (
-                      <Pressable
-                        onPress={() => {
-                          Alert.alert(
-                            'Remove from this week?',
-                            `${c.name} stays in your contacts — only removed from this appointment.`,
-                            [
-                              { text: 'Cancel', style: 'cancel' },
-                              {
-                                text: 'Remove',
-                                style: 'destructive',
-                                onPress: () =>
-                                  void (async () => {
-                                    try {
-                                      await detachContactsFromAppointment(id, [c.id], {
-                                        householdId: viewerHouseholdId || null,
-                                      });
-                                      await refreshAppointment();
-                                    } catch (e) {
-                                      Alert.alert(
-                                        'Keep in touch',
-                                        e instanceof Error ? e.message : 'Could not remove.'
-                                      );
-                                    }
-                                  })(),
-                              },
-                            ]
-                          );
-                        }}
-                        style={styles.kitRemoveBtn}>
-                        <MaterialIcons name="close" size={20} color={theme.textSecondary} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                ))
+              <Pressable
+                onPress={() => setKitSectionOpen((o) => !o)}
+                style={styles.moreAboutToggle}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  kitSectionOpen
+                    ? 'Hide contacts scheduled for today'
+                    : 'Show contacts scheduled for today'
+                }>
+                <MaterialIcons
+                  name={kitSectionOpen ? 'expand-less' : 'expand-more'}
+                  size={22}
+                  color={theme.textSecondary}
+                />
+                <Text style={styles.moreAboutToggleText}>Contacts scheduled for today</Text>
+              </Pressable>
+              {kitSectionOpen ? (
+                <>
+                  <Text style={styles.meta}>Mark Contacted when you&apos;ve reached out to someone.</Text>
+                  {canMutateAppointment ? (
+                    <Pressable
+                      onPress={() => void openKitAttachPicker()}
+                      style={[styles.secondaryBtn, styles.kitAddBtn]}>
+                      <Text style={styles.secondaryBtnText}>Add contacts</Text>
+                    </Pressable>
+                  ) : null}
+                  {appointment.contacts && appointment.contacts.length > 0 ? (
+                (() => {
+                  const kitContacts = appointment.contacts ?? [];
+                  const showCompact = kitContacts.length > 3 && !kitListExpanded;
+                  const rows = showCompact ? kitContacts.slice(0, 2) : kitContacts;
+                  return (
+                    <>
+                      {rows.map((c) => (
+                        <View key={c.id} style={styles.kitContactRow}>
+                          <View style={styles.kitContactMain}>
+                            <Text style={styles.personName}>{c.name}</Text>
+                            {(() => {
+                              const phoneDigits = digitsOnlyPhone(c.phone ?? '');
+                              const showMessagingIcons = kitPhoneDialable(c.phone);
+                              const showCallOnly = phoneDigits.length > 0 && !showMessagingIcons;
+                              const hasEmail = Boolean(c.email?.trim());
+                              if (!showMessagingIcons && !showCallOnly && !hasEmail) return null;
+                              return (
+                                <View style={styles.kitContactActions}>
+                                  {showCallOnly ? (
+                                    <Pressable
+                                      onPress={() => openKitCall(c.phone!)}
+                                      style={styles.kitContactActionBtn}
+                                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`Call ${c.name}`}>
+                                      <MaterialIcons name="call" size={22} color={theme.brand} />
+                                    </Pressable>
+                                  ) : null}
+                                  {showMessagingIcons ? (
+                                    <>
+                                      <Pressable
+                                        onPress={() => openKitCall(c.phone!)}
+                                        style={styles.kitContactActionBtn}
+                                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Call ${c.name}`}>
+                                        <MaterialIcons name="call" size={22} color={theme.brand} />
+                                      </Pressable>
+                                      <Pressable
+                                        onPress={() => openKitSms(c.phone!)}
+                                        style={styles.kitContactActionBtn}
+                                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Text ${c.name}`}>
+                                        <MaterialIcons name="chat" size={22} color={theme.brand} />
+                                      </Pressable>
+                                      <Pressable
+                                        onPress={() => openKitWhatsApp(c.phone!)}
+                                        style={styles.kitContactActionBtn}
+                                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`WhatsApp ${c.name}`}>
+                                        <FontAwesome5 name="whatsapp" size={20} color="#25D366" />
+                                      </Pressable>
+                                    </>
+                                  ) : null}
+                                  {hasEmail ? (
+                                    <Pressable
+                                      onPress={() =>
+                                        void Linking.openURL(`mailto:${encodeURIComponent(c.email!.trim())}`)
+                                      }
+                                      style={styles.kitContactActionBtn}
+                                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`Email ${c.name}`}>
+                                      <MaterialIcons name="mail-outline" size={22} color={theme.brand} />
+                                    </Pressable>
+                                  ) : null}
+                                </View>
+                              );
+                            })()}
+                            {c.pivotNotes ? <Text style={styles.meta}>{c.pivotNotes}</Text> : null}
+                            <View style={styles.kitReachRow}>
+                              <Text style={styles.kitReachLabel}>Contacted</Text>
+                              {kitRowBusy === c.id ? (
+                                <ActivityIndicator color={theme.brand} size="small" />
+                              ) : (
+                                <Switch
+                                  value={Boolean(c.contactedAt)}
+                                  disabled={!canMutateAppointment}
+                                  onValueChange={(v: boolean) => void onSetContactReached(c.id, v)}
+                                  trackColor={{ false: theme.border, true: 'rgba(245, 200, 66, 0.35)' }}
+                                  thumbColor={c.contactedAt ? theme.brand : theme.surfaceAlt}
+                                  accessibilityLabel="Contacted"
+                                />
+                              )}
+                            </View>
+                          </View>
+                          {canMutateAppointment ? (
+                            <Pressable
+                              onPress={() => {
+                                Alert.alert(
+                                  'Remove from this week?',
+                                  `${c.name} stays in your contacts — only removed from this appointment.`,
+                                  [
+                                    { text: 'Cancel', style: 'cancel' },
+                                    {
+                                      text: 'Remove',
+                                      style: 'destructive',
+                                      onPress: () =>
+                                        void (async () => {
+                                          try {
+                                            await detachContactsFromAppointment(id, [c.id], {
+                                              householdId: viewerHouseholdId || null,
+                                            });
+                                            await refreshAppointment({ silent: true });
+                                          } catch (e) {
+                                            Alert.alert(
+                                              'Keep in touch',
+                                              e instanceof Error ? e.message : 'Could not remove.'
+                                            );
+                                          }
+                                        })(),
+                                    },
+                                  ]
+                                );
+                              }}
+                              style={styles.kitRemoveBtn}>
+                              <MaterialIcons name="close" size={20} color={theme.textSecondary} />
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      ))}
+                      {showCompact ? (
+                        <Pressable onPress={() => setKitListExpanded(true)} style={styles.kitShowMoreBtn}>
+                          <Text style={styles.kitShowMoreText}>Show all {kitContacts.length} contacts</Text>
+                        </Pressable>
+                      ) : null}
+                      {kitListExpanded && kitContacts.length > 3 ? (
+                        <Pressable onPress={() => setKitListExpanded(false)} style={styles.kitShowMoreBtn}>
+                          <Text style={styles.kitShowLessText}>Show less</Text>
+                        </Pressable>
+                      ) : null}
+                    </>
+                  );
+                })()
               ) : (
                 <Text style={styles.empty}>No contacts on this list yet.</Text>
               )}
+                </>
+              ) : null}
             </View>
           ) : null}
-          <Text style={styles.previewHint}>
-            {participants.length} participant{participants.length === 1 ? '' : 's'} · open the People tab to invite
-            others.
-          </Text>
         </ScrollView>
       ) : null}
 
@@ -917,7 +1438,9 @@ export default function AppointmentDetailScreen() {
               contentContainerStyle={styles.msgList}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="interactive"
-              ListEmptyComponent={<Text style={styles.empty}>No messages yet. Say hi below.</Text>}
+              ListEmptyComponent={
+                <Text style={styles.empty}>No messages yet. Say hi below—you can type @ to ping participants.</Text>
+              }
               renderItem={({ item: m }: { item: AppointmentMessageRecord }) => {
                 const mine = m.user?.id === user?.id;
                 const senderLabel = mine
@@ -959,13 +1482,17 @@ export default function AppointmentDetailScreen() {
             />
           )}
           <View style={[styles.msgComposer, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
-            <TextInput
+            <MentionMessageComposer
+              containerStyle={styles.msgComposerMentionWrap}
               value={messageDraft}
               onChangeText={setMessageDraft}
+              candidates={appointmentMentionCandidates}
+              mentionHint="Type @ to mention someone on this appointment—they’ll get a direct notification."
               placeholder="Write a message…"
               placeholderTextColor={theme.textSecondary}
-              style={styles.msgInput}
+              inputStyle={styles.msgInput}
               multiline
+              maxLength={5000}
             />
             <Pressable
               onPress={() => void onSendMessage()}
@@ -979,11 +1506,12 @@ export default function AppointmentDetailScreen() {
 
       {tab === 'tasks' ? (
         <ScrollView style={styles.tabPanel} contentContainerStyle={styles.bodyScroll}>
-          {writer ? (
+          {canMutateAppointment ? (
             <View style={styles.taskActionRow}>
               <Pressable
                 onPress={() => {
                   setNewTaskTitle('');
+                  setNewTaskIsPrivate(false);
                   setModalAddTask(true);
                 }}
                 style={styles.addTaskBtnHalf}>
@@ -1008,11 +1536,24 @@ export default function AppointmentDetailScreen() {
             appointmentTasks.map((task) => (
               <View key={task.id} style={styles.taskRow}>
                 <Pressable
-                  onPress={() => router.push(`/task/${task.id}`)}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/task/[id]',
+                      params: { id: task.id, appointmentId: typeof id === 'string' ? id : String(id) },
+                    })
+                  }
                   style={styles.taskRowMain}
                   android_ripple={{ color: 'rgba(0,0,0,0.08)' }}>
                   <View style={styles.taskRowText}>
                     <View style={styles.taskTitleRow}>
+                      {task.isPrivate ? (
+                        <MaterialIcons
+                          name="lock-outline"
+                          size={16}
+                          color={theme.textSecondary}
+                          style={styles.taskPrivateIcon}
+                        />
+                      ) : null}
                       <Text style={styles.taskTitle} numberOfLines={2}>
                         {task.title}
                       </Text>
@@ -1043,7 +1584,7 @@ export default function AppointmentDetailScreen() {
                   </View>
                   <MaterialIcons name="chevron-right" size={22} color={theme.textSecondary} />
                 </Pressable>
-                {writer ? (
+                {canMutateAppointment ? (
                   <View style={styles.taskRowActions}>
                     {task.status === 'pending' || task.status === 'in_progress' ? (
                       <Pressable
@@ -1088,9 +1629,161 @@ export default function AppointmentDetailScreen() {
         </ScrollView>
       ) : null}
 
-      {tab === 'people' ? (
+      {tab === 'reminders' ? (
+        <ScrollView
+          style={styles.tabPanel}
+          contentContainerStyle={styles.bodyScroll}
+          keyboardShouldPersistTaps="handled">
+          {!reminderSettingsFailed && reminderSettings ? (
+            <View style={styles.card}>
+              <View style={styles.reminderTitleRow}>
+                <Text style={styles.cardTitle}>Reminders</Text>
+                {reminderSettings.isCustom ? (
+                  <Text style={styles.reminderCustomBadge}>Customized</Text>
+                ) : (
+                  <Text style={styles.reminderDefaultBadge}>Default</Text>
+                )}
+              </View>
+              <Text style={styles.meta}>{formatReminderScheduleSummaryShort(reminderSettings)}</Text>
+              {canMutateAppointment ? (
+                <Pressable
+                  onPress={() => (remindersEditorOpen ? closeReminderEditor() : openReminderEditor())}
+                  style={styles.reminderEditorToggle}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    remindersEditorOpen ? 'Hide reminder schedule editor' : 'Show reminder schedule editor'
+                  }>
+                  <MaterialIcons
+                    name={remindersEditorOpen ? 'expand-less' : 'expand-more'}
+                    size={22}
+                    color={theme.textSecondary}
+                  />
+                  <Text style={styles.reminderEditorToggleText}>
+                    {remindersEditorOpen ? 'Hide schedule editor' : 'Customize notification schedule'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+          {reminderSettingsFailed ? (
+            <View style={styles.card}>
+              <View style={styles.reminderTitleRow}>
+                <Text style={styles.cardTitle}>Reminders</Text>
+              </View>
+              <Text style={styles.meta}>
+                Couldn&apos;t load saved reminders for this event (common for imported calendar items). You can still set
+                them for Garaa — they won&apos;t change the source calendar.
+              </Text>
+              {canMutateAppointment ? (
+                <Pressable
+                  onPress={() => (remindersEditorOpen ? closeReminderEditor() : openReminderEditor())}
+                  style={styles.reminderEditorToggle}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    remindersEditorOpen ? 'Hide reminder schedule editor' : 'Show reminder schedule editor'
+                  }>
+                  <MaterialIcons
+                    name={remindersEditorOpen ? 'expand-less' : 'expand-more'}
+                    size={22}
+                    color={theme.textSecondary}
+                  />
+                  <Text style={styles.reminderEditorToggleText}>
+                    {remindersEditorOpen ? 'Hide schedule editor' : 'Customize notification schedule'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
+          {canMutateAppointment && remindersEditorOpen ? (
+            <View style={styles.card}>
+              <Text style={styles.modalTitle}>Reminder schedule</Text>
+              <Text style={styles.hint}>
+                Lead times before start (not including the automatic &quot;event starting&quot; notification unless you mute
+                all). Read-only members can view but not edit.
+              </Text>
+              {appointmentHasReminderSeries ? (
+                <>
+                  <Text style={styles.fieldLabel}>Apply to series</Text>
+                  <Text style={styles.meta}>
+                    This event repeats. Choose whether reminder changes affect only this occurrence or more.
+                  </Text>
+                  <View style={styles.reminderScopeRow}>
+                    {(
+                      [
+                        ['this', 'This only'],
+                        ['this_and_future', 'This & future'],
+                        ['all', 'All'],
+                      ] as const
+                    ).map(([key, lbl]) => (
+                      <Pressable
+                        key={key}
+                        onPress={() => !reminderSaving && setReminderSeriesScope(key)}
+                        style={[
+                          styles.reminderScopeChip,
+                          reminderSeriesScope === key && styles.reminderScopeChipActive,
+                        ]}>
+                        <Text
+                          style={[
+                            styles.reminderScopeChipText,
+                            reminderSeriesScope === key && styles.reminderScopeChipTextActive,
+                          ]}>
+                          {lbl}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              ) : null}
+              <View style={styles.reminderModalMuteRow}>
+                <View style={styles.reminderModalMuteText}>
+                  <Text style={styles.reminderModalMuteLabel}>Mute all for this appointment</Text>
+                  <Text style={styles.meta}>No reminders, including at start time.</Text>
+                </View>
+                <Switch
+                  value={reminderMuteAll}
+                  onValueChange={setReminderMuteAll}
+                  disabled={reminderSaving}
+                  trackColor={{ false: theme.border, true: 'rgba(245, 200, 66, 0.35)' }}
+                  thumbColor={reminderMuteAll ? theme.brand : theme.surfaceAlt}
+                />
+              </View>
+              {reminderMuteAll ? (
+                <Text style={styles.meta}>Turn off mute to set specific reminder times again.</Text>
+              ) : (
+                <PerAppointmentReminderEditor
+                  showEnableSwitch={false}
+                  customEnabled
+                  onCustomEnabledChange={() => {}}
+                  rows={reminderEditRows}
+                  onRowsChange={setReminderEditRows}
+                />
+              )}
+              {reminderSettings?.isCustom ? (
+                <Pressable
+                  onPress={() => !reminderSaving && confirmResetReminderToDefault()}
+                  disabled={reminderSaving}
+                  style={styles.linkBtn}>
+                  <Text style={[styles.linkBtnText, reminderSaving && { opacity: 0.5 }]}>Reset to default</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={() => void saveReminderSettings()}
+                disabled={reminderSaving}
+                style={styles.primaryBtn}>
+                <Text style={styles.primaryBtnText}>{reminderSaving ? 'Saving…' : 'Save'}</Text>
+              </Pressable>
+              <Pressable onPress={() => closeReminderEditor()} style={styles.linkBtn} disabled={reminderSaving}>
+                <Text style={[styles.linkBtnText, reminderSaving && { opacity: 0.5 }]}>Cancel</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </ScrollView>
+      ) : null}
+
+      {tab === 'participants' ? (
         <ScrollView style={styles.tabPanel} contentContainerStyle={styles.bodyScroll}>
-          {writer ? (
+          {canMutateAppointment ? (
             <View style={styles.inviteBtnRow}>
               <Pressable
                 onPress={() => {
@@ -1108,8 +1801,10 @@ export default function AppointmentDetailScreen() {
                 <Text style={styles.secondaryBtnText}>Household</Text>
               </Pressable>
             </View>
+          ) : !writer ? (
+            <Text style={styles.hint}>Only owners and partners can invite participants.</Text>
           ) : (
-            <Text style={styles.hint}>Only owners and partners can invite people.</Text>
+            <Text style={styles.hint}>This event was cancelled — participants can&apos;t be added or changed.</Text>
           )}
           {loadingParticipants ? (
             <ActivityIndicator color={theme.brand} style={styles.loader} />
@@ -1154,7 +1849,7 @@ export default function AppointmentDetailScreen() {
 
       {tab === 'meals' ? (
         <ScrollView style={styles.tabPanel} contentContainerStyle={styles.bodyScroll}>
-          {writer ? (
+          {canMutateAppointment ? (
             <View style={styles.inviteBtnRow}>
               <Pressable
                 onPress={() => {
@@ -1174,6 +1869,8 @@ export default function AppointmentDetailScreen() {
                 <Text style={styles.secondaryBtnText}>AI suggest</Text>
               </Pressable>
             </View>
+          ) : writer && appointmentCancelled ? (
+            <Text style={styles.hint}>This event was cancelled — meal plans can&apos;t be changed here.</Text>
           ) : null}
           {loadingMeals ? (
             <ActivityIndicator color={theme.brand} style={styles.loader} />
@@ -1196,67 +1893,6 @@ export default function AppointmentDetailScreen() {
         </View>
       </View>
 
-      <Modal
-        visible={modalReminders}
-        transparent
-        animationType="fade"
-        onRequestClose={() => !reminderSaving && setModalReminders(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => !reminderSaving && setModalReminders(false)}>
-          <Pressable
-            style={[styles.modalCard, { maxHeight: '90%' }]}
-            onPress={(e: GestureResponderEvent) => e.stopPropagation()}>
-            <Text style={styles.modalTitle}>Reminder schedule</Text>
-            <Text style={styles.hint}>
-              Lead times before start (not including the automatic &quot;event starting&quot; notification unless you mute
-              all). Delegates can view but not edit.
-            </Text>
-            <View style={styles.reminderModalMuteRow}>
-              <View style={styles.reminderModalMuteText}>
-                <Text style={styles.reminderModalMuteLabel}>Mute all for this appointment</Text>
-                <Text style={styles.meta}>No reminders, including at start time.</Text>
-              </View>
-              <Switch
-                value={reminderMuteAll}
-                onValueChange={setReminderMuteAll}
-                disabled={reminderSaving}
-                trackColor={{ false: theme.border, true: 'rgba(245, 200, 66, 0.35)' }}
-                thumbColor={reminderMuteAll ? theme.brand : theme.surfaceAlt}
-              />
-            </View>
-            {reminderMuteAll ? (
-              <Text style={styles.meta}>Turn off mute to set specific reminder times again.</Text>
-            ) : (
-              <ScrollView style={{ maxHeight: 380 }} keyboardShouldPersistTaps="handled">
-                <PerAppointmentReminderEditor
-                  showEnableSwitch={false}
-                  customEnabled
-                  onCustomEnabledChange={() => {}}
-                  rows={reminderEditRows}
-                  onRowsChange={setReminderEditRows}
-                />
-              </ScrollView>
-            )}
-            {reminderSettings?.isCustom ? (
-              <Pressable
-                onPress={() => !reminderSaving && confirmResetReminderToDefault()}
-                disabled={reminderSaving}
-                style={styles.linkBtn}>
-                <Text style={[styles.linkBtnText, reminderSaving && { opacity: 0.5 }]}>Reset to default</Text>
-              </Pressable>
-            ) : null}
-            <Pressable
-              onPress={() => void saveReminderSettingsFromModal()}
-              disabled={reminderSaving}
-              style={styles.primaryBtn}>
-              <Text style={styles.primaryBtnText}>{reminderSaving ? 'Saving…' : 'Save'}</Text>
-            </Pressable>
-            <Pressable onPress={() => !reminderSaving && setModalReminders(false)} style={styles.linkBtn}>
-              <Text style={styles.linkBtnText}>Cancel</Text>
-            </Pressable>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
       <Modal visible={modalAddTask} transparent animationType="fade" onRequestClose={() => setModalAddTask(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => !creatingTask && setModalAddTask(false)}>
           <Pressable style={styles.modalCard} onPress={(e: GestureResponderEvent) => e.stopPropagation()}>
@@ -1270,6 +1906,19 @@ export default function AppointmentDetailScreen() {
               style={styles.input}
               autoFocus
             />
+            <View style={styles.newTaskPrivateRow}>
+              <View style={styles.newTaskPrivateText}>
+                <Text style={styles.fieldLabel}>Private</Text>
+                <Text style={styles.meta}>Only you will see this task in the household.</Text>
+              </View>
+              <Switch
+                value={newTaskIsPrivate}
+                onValueChange={setNewTaskIsPrivate}
+                disabled={creatingTask}
+                trackColor={{ false: theme.border, true: 'rgba(245, 200, 66, 0.35)' }}
+                thumbColor={newTaskIsPrivate ? theme.brand : theme.surfaceAlt}
+              />
+            </View>
             <Pressable
               onPress={() => void onCreateAppointmentTask()}
               style={styles.primaryBtn}
@@ -1505,12 +2154,16 @@ export default function AppointmentDetailScreen() {
         </Pressable>
       </Modal>
 
-      <Modal visible={modalConn} transparent animationType="fade">
+      <Modal visible={modalConn} transparent animationType="fade" onRequestClose={() => setModalConn(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => setModalConn(false)}>
-          <Pressable style={[styles.modalCard, { maxHeight: '80%' }]} onPress={(e: GestureResponderEvent) => e.stopPropagation()}>
+          <Pressable style={[styles.modalCard, { maxHeight: '85%' }]} onPress={(e: GestureResponderEvent) => e.stopPropagation()}>
             <Text style={styles.modalTitle}>Invite connected household</Text>
-            <ScrollView style={{ maxHeight: 320 }}>
-              {connections.map((c) => (
+            <Text style={styles.meta}>Search and scroll — large lists load in pages.</Text>
+            <ConnectionSearchFlatList
+              householdId={viewerHouseholdId || null}
+              enabled={modalConn}
+              maxHeight={380}
+              renderItem={({ item: c }: { item: HouseholdConnectionRecord }) => (
                 <Pressable
                   key={c.id}
                   onPress={async () => {
@@ -1529,8 +2182,8 @@ export default function AppointmentDetailScreen() {
                     <Text style={styles.meta}>@{c.connectedHousehold.username}</Text>
                   ) : null}
                 </Pressable>
-              ))}
-            </ScrollView>
+              )}
+            />
             <Pressable onPress={() => setModalConn(false)} style={styles.linkBtn}>
               <Text style={styles.linkBtnText}>Close</Text>
             </Pressable>
@@ -1753,7 +2406,7 @@ export default function AppointmentDetailScreen() {
                       householdId: viewerHouseholdId || null,
                     });
                     setModalKitAttach(false);
-                    await refreshAppointment();
+                    await refreshAppointment({ silent: true });
                   } catch (e) {
                     Alert.alert('Keep in touch', e instanceof Error ? e.message : 'Could not attach.');
                   } finally {
@@ -1806,12 +2459,29 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       borderBottomColor: theme.border,
     },
     tabChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
       paddingHorizontal: 12,
       paddingVertical: 8,
       borderRadius: 999,
       borderWidth: 2,
       borderColor: 'rgba(199, 210, 235, 0.42)',
       backgroundColor: theme.surfaceAlt,
+    },
+    tabChipBadge: {
+      minWidth: 18,
+      paddingHorizontal: 5,
+      paddingVertical: 2,
+      borderRadius: 9,
+      backgroundColor: 'rgba(185, 28, 28, 0.85)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    tabChipBadgeText: {
+      color: '#FEF2F2',
+      fontSize: 10,
+      fontWeight: '800',
     },
     tabChipActive: {
       borderColor: theme.brand,
@@ -1821,6 +2491,13 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
     tabChipText: { color: '#D8E2F5', fontWeight: '700', fontSize: 13 },
     tabChipTextActive: { color: '#111827', fontWeight: '800' },
     bodyScroll: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.sm },
+    overviewLazyRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.xs,
+      marginBottom: spacing.xs,
+    },
     banner: {
       backgroundColor: 'rgba(59, 130, 246, 0.15)',
       borderRadius: radius.lg,
@@ -1849,6 +2526,69 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       alignItems: 'center',
     },
     bannerDeclineText: { color: theme.textPrimary, fontWeight: '700' },
+    cancelledBanner: {
+      backgroundColor: 'rgba(148, 163, 184, 0.15)',
+      borderRadius: radius.lg,
+      padding: spacing.md,
+      gap: spacing.xs,
+      borderWidth: 1,
+      borderColor: 'rgba(148, 163, 184, 0.45)',
+      marginBottom: spacing.sm,
+    },
+    cancelledBannerTitle: { color: theme.textPrimary, fontWeight: '800', fontSize: 16 },
+    cancelledBannerSub: { color: theme.textSecondary, fontSize: 14, lineHeight: 20 },
+    cardTitleCancelled: {
+      textDecorationLine: 'line-through',
+      opacity: 0.75,
+    },
+    cancelledPill: {
+      alignSelf: 'flex-start',
+      fontSize: 11,
+      fontWeight: '800',
+      textTransform: 'uppercase',
+      color: '#FECACA',
+      backgroundColor: 'rgba(127, 29, 29, 0.5)',
+      borderWidth: 1,
+      borderColor: 'rgba(248, 113, 113, 0.45)',
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 8,
+      overflow: 'hidden',
+    },
+    cancelEventRow: {
+      marginTop: spacing.sm,
+      flexDirection: 'row',
+      alignItems: 'stretch',
+      gap: spacing.sm,
+    },
+    cancelEventBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      borderWidth: 2,
+      borderColor: 'rgba(185, 28, 28, 0.55)',
+      backgroundColor: 'rgba(254, 226, 226, 0.12)',
+      paddingVertical: 12,
+      borderRadius: radius.md,
+    },
+    cancelEventBtnGrow: {
+      flex: 1,
+      minWidth: 0,
+    },
+    deleteEventIconBtn: {
+      width: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: 'rgba(248, 113, 113, 0.35)',
+      backgroundColor: 'rgba(127, 29, 29, 0.25)',
+    },
+    deleteEventIconBtnDisabled: {
+      opacity: 0.45,
+    },
+    cancelEventBtnText: { color: '#FECACA', fontWeight: '800', fontSize: 15 },
     card: {
       borderWidth: 1,
       borderColor: theme.border,
@@ -1861,6 +2601,24 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       color: theme.textPrimary,
       fontSize: 20,
       fontWeight: '800',
+    },
+    detailsCardTopRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    detailsCardTitleBlock: {
+      flex: 1,
+      minWidth: 0,
+    },
+    detailsCardShareBtn: {
+      padding: 6,
+      marginTop: -2,
+      marginRight: -2,
+    },
+    cancelledPillBelowTitle: {
+      marginTop: spacing.xs,
     },
     sourcePillRow: {
       flexDirection: 'row',
@@ -1900,89 +2658,68 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       fontSize: 14,
       lineHeight: 20,
     },
+    heroWhenBlock: {
+      marginTop: spacing.xs,
+      gap: 2,
+    },
+    heroDateLine: {
+      color: theme.textPrimary,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    heroTimeLine: {
+      color: theme.textSecondary,
+      fontSize: 15,
+      fontWeight: '600',
+    },
+    heroLocationRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 6,
+      marginTop: spacing.xs,
+    },
+    heroLocationIcon: { marginTop: 2 },
+    moreAboutToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      marginTop: spacing.sm,
+      paddingVertical: spacing.xs,
+    },
+    moreAboutToggleText: {
+      color: theme.textSecondary,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    moreAboutBody: {
+      gap: spacing.sm,
+      paddingTop: spacing.xs,
+      borderTopWidth: 1,
+      borderTopColor: theme.border,
+    },
     notes: {
       color: theme.textPrimary,
       fontSize: 15,
       lineHeight: 22,
     },
-    plannerBtn: {
-      marginTop: spacing.md,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
-      backgroundColor: theme.brand,
-      paddingVertical: 12,
-      borderRadius: radius.md,
-    },
-    plannerBtnText: {
-      color: '#111827',
-      fontWeight: '800',
-      fontSize: 15,
-    },
-    icsActionsRow: {
-      marginTop: spacing.sm,
-      flexDirection: 'row',
-      gap: spacing.sm,
-    },
-    icsShareBtn: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      backgroundColor: theme.brand,
-      paddingVertical: 12,
-      borderRadius: radius.md,
-    },
-    icsShareBtnText: {
-      color: '#111827',
-      fontWeight: '800',
-      fontSize: 14,
-    },
-    icsSaveBtn: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      borderWidth: 2,
-      borderColor: theme.brand,
-      backgroundColor: theme.surfaceAlt,
-      paddingVertical: 12,
-      borderRadius: radius.md,
-    },
-    icsSaveBtnText: {
-      color: theme.textPrimary,
-      fontWeight: '800',
-      fontSize: 14,
-    },
     icsActionBtnDisabled: {
       opacity: 0.45,
     },
-    quickNav: {
-      flexDirection: 'row',
-      gap: spacing.sm,
+    kitShowMoreBtn: {
+      alignSelf: 'flex-start',
       marginTop: spacing.sm,
+      paddingVertical: spacing.xs,
     },
-    quickNavBtn: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
-      backgroundColor: theme.brand,
-      borderWidth: 2,
-      borderColor: '#D4A82E',
-      paddingVertical: 10,
-      borderRadius: radius.md,
-    },
-    quickNavBtnText: {
-      color: '#111827',
-      fontWeight: '800',
+    kitShowMoreText: {
+      color: theme.brand,
       fontSize: 14,
+      fontWeight: '700',
     },
-    previewHint: { color: theme.textSecondary, fontSize: 13 },
+    kitShowLessText: {
+      color: theme.textSecondary,
+      fontSize: 14,
+      fontWeight: '600',
+    },
     chatList: { flex: 1, minHeight: 0 },
     msgList: { flexGrow: 1, padding: spacing.md, paddingTop: spacing.sm, gap: spacing.md },
     empty: { color: theme.textSecondary, textAlign: 'center', marginTop: spacing.lg },
@@ -2044,8 +2781,13 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       borderTopColor: theme.border,
       backgroundColor: theme.background,
     },
-    msgInput: {
+    msgComposerMentionWrap: {
       flex: 1,
+      minWidth: 0,
+    },
+    msgInput: {
+      alignSelf: 'stretch',
+      minHeight: 48,
       borderWidth: 1,
       borderColor: theme.border,
       borderRadius: radius.md,
@@ -2111,13 +2853,54 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       marginTop: spacing.sm,
       marginBottom: spacing.xs,
     },
-    reminderEditBtn: {
+    reminderEditorToggle: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
+      gap: 6,
+      marginTop: spacing.sm,
+      paddingVertical: spacing.xs,
       alignSelf: 'flex-start',
+    },
+    reminderEditorToggleText: {
+      color: theme.brand,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    reminderScopeRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginTop: spacing.xs,
+      marginBottom: spacing.sm,
+    },
+    reminderScopeChip: {
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.surfaceAlt,
+    },
+    reminderScopeChipActive: {
+      borderColor: theme.brand,
+      backgroundColor: 'rgba(245, 200, 66, 0.15)',
+    },
+    reminderScopeChipText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: theme.textSecondary,
+    },
+    reminderScopeChipTextActive: {
+      color: theme.textPrimary,
+    },
+    newTaskPrivateRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
       marginTop: spacing.sm,
     },
+    newTaskPrivateText: { flex: 1, minWidth: 0 },
     reminderModalMuteRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -2144,12 +2927,16 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       borderTopColor: theme.border,
     },
     kitContactMain: { flex: 1, gap: 6 },
-    kitLinks: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-    kitLinkText: {
-      color: theme.brand,
-      fontSize: 14,
-      fontWeight: '600',
-      textDecorationLine: 'underline',
+    kitContactActions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 4,
+      marginTop: 4,
+    },
+    kitContactActionBtn: {
+      padding: 8,
+      borderRadius: radius.sm,
     },
     kitReachRow: {
       flexDirection: 'row',
@@ -2308,6 +3095,7 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       alignItems: 'flex-start',
       gap: spacing.sm,
     },
+    taskPrivateIcon: { marginTop: 2 },
     taskTitle: { color: theme.textPrimary, fontWeight: '700', fontSize: 15, flex: 1 },
     taskStatusPill: {
       paddingHorizontal: 8,

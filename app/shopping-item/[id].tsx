@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -25,6 +25,8 @@ import {
   type ShoppingItem,
   type ShoppingItemCategory,
 } from '@/src/services/shopping-items-api';
+import { navigateBackOrReplace } from '@/src/navigation/navigate-back-or-replace';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 const CATEGORY_CHOICES: { key: ShoppingItemCategory; label: string }[] = [
   { key: 'grocery', label: 'Groceries' },
@@ -71,6 +73,10 @@ export default function ShoppingItemDetailScreen() {
   const [shopList, setShopList] = useState<ShopRecord[]>([]);
   const [shopsLoading, setShopsLoading] = useState(false);
 
+  const itemIdRef = useRef(id);
+  itemIdRef.current = typeof id === 'string' ? id : '';
+  const detailReq = useRequestGeneration();
+
   const refresh = useCallback(async () => {
     if (!id || typeof id !== 'string') {
       setLoadError('Missing item.');
@@ -78,24 +84,33 @@ export default function ShoppingItemDetailScreen() {
       setItem(null);
       return;
     }
+    const targetId = id;
+    const gen = detailReq.next();
     setIsLoading(true);
-    setLoadError(null);
+    if (detailReq.isCurrent(gen)) {
+      setLoadError(null);
+    }
     try {
-      const next = await getShoppingItem(id);
+      const next = await getShoppingItem(targetId);
+      if (!detailReq.isCurrent(gen) || itemIdRef.current !== targetId) return;
       setItem(next);
       let label: string | null = null;
       if (next.shopId) {
         const shops = await listShops();
+        if (!detailReq.isCurrent(gen) || itemIdRef.current !== targetId) return;
         label = shops.find((s) => s.id === next.shopId)?.name ?? null;
       }
       setShopLabel(label);
     } catch (e) {
+      if (!detailReq.isCurrent(gen) || itemIdRef.current !== targetId) return;
       setItem(null);
       setLoadError(e instanceof Error ? e.message : 'Could not load item.');
     } finally {
-      setIsLoading(false);
+      if (detailReq.isCurrent(gen) && itemIdRef.current === targetId) {
+        setIsLoading(false);
+      }
     }
-  }, [id]);
+  }, [id, detailReq]);
 
   useFocusEffect(
     useCallback(() => {
@@ -205,7 +220,7 @@ export default function ShoppingItemDetailScreen() {
           try {
             setBusy(true);
             await deleteShoppingItem(item.id);
-            router.back();
+            navigateBackOrReplace(router, { navigation, fallback: '/(tabs)/shopping' });
           } catch (e) {
             Alert.alert('Delete failed', e instanceof Error ? e.message : 'Request failed.');
           } finally {

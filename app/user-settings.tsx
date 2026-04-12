@@ -1,5 +1,4 @@
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
@@ -20,6 +19,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/src/design-system/theme';
+import { getSafeAsyncStorage } from '@/src/storage/safe-async-storage';
 import { radius, spacing } from '@/src/design-system/tokens';
 import {
   dateFromHhmm,
@@ -38,6 +38,7 @@ import {
   type NotificationPreferences,
   updateNotificationPreferences,
 } from '@/src/services/user-settings-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 const KIT_INTRO_STORAGE_KEY = 'garaaai_keep_in_touch_intro_v1';
 
@@ -140,6 +141,8 @@ export default function UserSettingsScreen() {
     [apptRemindersEnabled, reminderRows.length]
   );
 
+  const prefsReq = useRequestGeneration();
+
   const applyPreferences = useCallback((n: NotificationPreferences) => {
     setMorningEnabled(n.morning_summary_enabled);
     setMorningTime(n.morning_summary_time);
@@ -161,35 +164,32 @@ export default function UserSettingsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      let cancelled = false;
-
-      (async () => {
+      const gen = prefsReq.next();
+      void (async () => {
         setIsLoading(true);
         setLoadError(null);
         setDeviceTimezone(getDeviceTimeZone());
         try {
           const prefs = await getNotificationPreferences();
-          if (cancelled) return;
+          if (!prefsReq.isCurrent(gen)) return;
           applyPreferences(prefs);
           try {
-            const seen = await AsyncStorage.getItem(KIT_INTRO_STORAGE_KEY);
-            if (!cancelled && seen !== '1') setKitIntroVisible(true);
+            const as = getSafeAsyncStorage();
+            const seen = as ? await as.getItem(KIT_INTRO_STORAGE_KEY) : null;
+            if (!prefsReq.isCurrent(gen)) return;
+            if (seen !== '1') setKitIntroVisible(true);
           } catch {
-            if (!cancelled) setKitIntroVisible(true);
+            if (prefsReq.isCurrent(gen)) setKitIntroVisible(true);
           }
         } catch (e) {
-          if (!cancelled) {
+          if (prefsReq.isCurrent(gen)) {
             setLoadError(e instanceof Error ? e.message : 'Could not load settings.');
           }
         } finally {
-          if (!cancelled) setIsLoading(false);
+          if (prefsReq.isCurrent(gen)) setIsLoading(false);
         }
       })();
-
-      return () => {
-        cancelled = true;
-      };
-    }, [applyPreferences])
+    }, [applyPreferences, prefsReq])
   );
 
   const addReminderRow = () => {
@@ -568,7 +568,8 @@ export default function UserSettingsScreen() {
               onPress={() => {
                 void (async () => {
                   try {
-                    await AsyncStorage.setItem(KIT_INTRO_STORAGE_KEY, '1');
+                    const as = getSafeAsyncStorage();
+                    if (as) await as.setItem(KIT_INTRO_STORAGE_KEY, '1');
                   } catch {
                     /* ignore */
                   }

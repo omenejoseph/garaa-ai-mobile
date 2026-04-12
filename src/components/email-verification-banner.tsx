@@ -3,22 +3,27 @@ import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAuth } from '@/src/auth/auth-context';
+import { useOptionalAuth } from '@/src/auth/auth-context';
 
 export function EmailVerificationBanner() {
   const insets = useSafeAreaInsets();
-  const { user, resendVerificationEmail, refreshUserFromProfile } = useAuth();
+  const auth = useOptionalAuth();
+  const user = auth?.user ?? null;
+  const resendVerificationEmail = auth?.resendVerificationEmail;
+  const refreshUserFromProfile = auth?.refreshUserFromProfile;
+
   const [resendBusy, setResendBusy] = useState(false);
   const [checkBusy, setCheckBusy] = useState(false);
 
   const visible = useMemo(() => {
+    if (!auth || !resendVerificationEmail || !refreshUserFromProfile) return false;
     const email = user?.email?.trim();
     if (!email || !email.includes('@')) return false;
-    if (!user) return false;
-    return user.emailVerifiedAt === null;
-  }, [user, user?.email, user?.emailVerifiedAt]);
+    return user?.emailVerifiedAt === null;
+  }, [auth, user, resendVerificationEmail, refreshUserFromProfile]);
 
   const onResend = useCallback(async () => {
+    if (!resendVerificationEmail) return;
     setResendBusy(true);
     try {
       const msg = await resendVerificationEmail();
@@ -32,13 +37,14 @@ export function EmailVerificationBanner() {
   }, [resendVerificationEmail]);
 
   const onCheckVerified = useCallback(async () => {
+    if (!refreshUserFromProfile) return;
     setCheckBusy(true);
     try {
       const ok = await refreshUserFromProfile();
       if (!ok) {
         Alert.alert(
           'Not verified yet',
-          'We still do not see a verified email on your account. Open the link in your inbox, then tap I\'ve verified again.'
+          'We still do not see a verified email on your account. Open the link in your inbox, then tap I’ve verified again.'
         );
       }
     } catch (e) {
@@ -68,7 +74,7 @@ export function EmailVerificationBanner() {
           {checkBusy ? (
             <ActivityIndicator size="small" color="#FDE68A" />
           ) : (
-            <Text style={styles.checkBtnText}>I've verified</Text>
+            <Text style={styles.checkBtnText}>I&apos;ve verified</Text>
           )}
         </Pressable>
         <Pressable

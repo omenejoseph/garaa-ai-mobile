@@ -1,4 +1,8 @@
 import { api } from '@/src/services/api';
+import type { RecurrenceScope } from '@/src/utils/recurrence';
+
+/** Same values as recurring task/appointment scope: fan-out for series reminder changes. */
+export type AppointmentReminderSettingsScope = RecurrenceScope;
 
 const API_PREFIX = normalizePrefix(process.env.EXPO_PUBLIC_API_PREFIX ?? '/api/v1');
 
@@ -58,14 +62,18 @@ export async function getAppointmentReminderSettings(
 
 export async function updateAppointmentReminderSettings(
   appointmentId: string,
-  input: { reminderIntervals: number[] },
+  input: { reminderIntervals: number[]; scope?: AppointmentReminderSettingsScope },
   opts?: { householdId?: string | null }
 ): Promise<AppointmentReminderSettings> {
   const headers =
     opts?.householdId && opts.householdId.trim() ? { 'X-Household-Id': opts.householdId.trim() } : undefined;
+  const body: { reminder_intervals: number[]; scope?: AppointmentReminderSettingsScope } = {
+    reminder_intervals: input.reminderIntervals,
+  };
+  if (input.scope != null && input.scope !== 'this') body.scope = input.scope;
   const payload = await api.put<AppointmentReminderSettingsResponse>(
     `${API_PREFIX}/appointments/${appointmentId}/reminder-settings`,
-    { reminder_intervals: input.reminderIntervals },
+    body,
     { headers }
   );
   return mapRow(payload.data);
@@ -73,9 +81,11 @@ export async function updateAppointmentReminderSettings(
 
 export async function resetAppointmentReminderSettings(
   appointmentId: string,
-  opts?: { householdId?: string | null }
+  opts?: { householdId?: string | null; scope?: AppointmentReminderSettingsScope }
 ): Promise<void> {
   const headers =
     opts?.householdId && opts.householdId.trim() ? { 'X-Household-Id': opts.householdId.trim() } : undefined;
-  await api.delete<void>(`${API_PREFIX}/appointments/${appointmentId}/reminder-settings`, { headers });
+  const query =
+    opts?.scope != null && opts.scope !== 'this' ? { scope: opts.scope } : undefined;
+  await api.delete<void>(`${API_PREFIX}/appointments/${appointmentId}/reminder-settings`, { headers, query });
 }

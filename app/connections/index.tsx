@@ -1,40 +1,57 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Modal,
   Pressable,
   RefreshControl,
-  ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/src/auth/auth-context';
+import { APP_DISPLAY_NAME } from '@/src/design-system/branding';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
+import { useAcceptedConnectionsPaginated } from '@/src/hooks/use-accepted-connections-paginated';
 import {
-  acceptConnectionRequest,
-  listConnections,
-  listPendingConnectionRequests,
-  rejectConnectionRequest,
+  generateConnectionInviteLink,
+  listConnectionInviteLinks,
+  regenerateConnectionInviteLink,
   removeConnection,
-  searchHouseholdsByUsername,
-  sendConnectionRequest,
+  revokeConnectionInviteLink,
+  type ConnectionInviteLinkRecord,
   type HouseholdConnectionRecord,
-  type HouseholdSearchResult,
 } from '@/src/services/connections-api';
 import { listHouseholdMembersDetailed, type HouseholdMember } from '@/src/services/members-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 function canManageConnections(members: HouseholdMember[], userId: string | undefined): boolean {
   if (!userId) return false;
   const m = members.find((x) => x.userId === userId);
   return m?.role === 'owner' || m?.role === 'partner';
+}
+
+function formatInviteExpiry(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
 }
 
 export default function ConnectionsScreen() {
@@ -44,89 +61,108 @@ export default function ConnectionsScreen() {
   const { user, householdId } = useAuth();
 
   const [members, setMembers] = useState<HouseholdMember[]>([]);
-  const [connections, setConnections] = useState<HouseholdConnectionRecord[]>([]);
-  const [pending, setPending] = useState<HouseholdConnectionRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [inviteLinks, setInviteLinks] = useState<ConnectionInviteLinkRecord[]>([]);
+  const [loadingInvite, setLoadingInvite] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searching, setSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<HouseholdSearchResult[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [creatingLink, setCreatingLink] = useState(false);
+  const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
+  const [qrData, setQrData] = useState<{ url: string } | null>(null);
 
-  const writer = useMemo(() => canManageConnections(members, user?.id), [members, user?.id]);
+  const writer = canManageConnections(members, user?.id);
 
-  const load = useCallback(async () => {
+  const listReq = useRequestGeneration();
+
+  const {
+    items: connections,
+    searchInput: connSearch,
+    setSearchInput: setConnSearch,
+    loading: connLoading,
+    loadingMore: connLoadingMore,
+    refreshing: connRefreshing,
+    error: connError,
+    hasMore: connHasMore,
+    total: connTotal,
+    loadMore: loadMoreConnections,
+    refresh: refreshConnections,
+  } = useAcceptedConnectionsPaginated(householdId ?? null, { enabled: Boolean(householdId) });
+
+  const loadInvite = useCallback(async () => {
     if (!householdId) return;
-    setLoading(true);
+    const gen = listReq.next();
+    setLoadingInvite(true);
     try {
-      const [mem, conn, req] = await Promise.all([
+      const [mem, links] = await Promise.all([
         listHouseholdMembersDetailed(householdId),
-        listConnections(householdId, { perPage: 100 }),
-        listPendingConnectionRequests(householdId, { perPage: 100 }),
+        listConnectionInviteLinks(householdId),
       ]);
+      if (!listReq.isCurrent(gen)) return;
       setMembers(mem);
-      setConnections(conn.connections.filter((c) => c.status === 'accepted'));
-      setPending(req.requests.filter((r) => r.status === 'pending'));
+      setInviteLinks(links);
     } catch (e) {
-      Alert.alert('Connections', e instanceof Error ? e.message : 'Could not load.');
+      if (listReq.isCurrent(gen)) {
+        Alert.alert('Connections', e instanceof Error ? e.message : 'Could not load.');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (listReq.isCurrent(gen)) {
+        setLoadingInvite(false);
+        setRefreshing(false);
+      }
     }
-  }, [householdId]);
+  }, [householdId, listReq]);
+
+  const loadRef = useRef(loadInvite);
+  loadRef.current = loadInvite;
 
   useFocusEffect(
     useCallback(() => {
-      void load();
-    }, [load])
+      void loadRef.current();
+    }, [])
   );
 
-  async function runSearch() {
-    const q = searchQuery.trim();
-    if (!q) {
-      setSearchResults([]);
-      return;
-    }
-    setSearching(true);
+  async function onRefreshAll() {
+    setRefreshing(true);
     try {
-      setSearchResults(await searchHouseholdsByUsername(q));
-    } catch (e) {
-      Alert.alert('Search', e instanceof Error ? e.message : 'Search failed.');
-      setSearchResults([]);
+      await loadInvite();
     } finally {
-      setSearching(false);
+      refreshConnections();
     }
   }
 
-  async function onSendRequest(target: HouseholdSearchResult) {
-    if (!householdId || !writer) return;
-    const uname = target.username?.trim();
-    if (!uname) {
-      Alert.alert('No username', 'That household does not have a username set yet.');
-      return;
+  async function onCreateInviteLink() {
+    if (!householdId || !writer || creatingLink) return;
+    try {
+      setCreatingLink(true);
+      const link = await generateConnectionInviteLink(householdId);
+      setInviteLinks((prev) => [link, ...prev.filter((x) => x.id !== link.id)]);
+      setQrData({ url: link.shortUrl });
+    } catch (e) {
+      Alert.alert('Invite link', e instanceof Error ? e.message : 'Could not create link.');
+    } finally {
+      setCreatingLink(false);
     }
-    if (target.id === householdId) {
-      Alert.alert('Cannot connect', 'You cannot connect to your own household.');
-      return;
-    }
+  }
+
+  function confirmRegenerate(link: ConnectionInviteLinkRecord) {
+    if (!householdId || !writer || link.usedAt) return;
     Alert.alert(
-      'Send connection request?',
-      `Request to connect with ${target.name} (@${uname})?`,
+      'Regenerate invite link?',
+      'The old link will stop working. A new link is created with a fresh 7-day expiry.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Send',
+          text: 'Regenerate',
           onPress: () =>
             void (async () => {
               try {
-                setBusyId(target.id);
-                await sendConnectionRequest(householdId, { username: uname });
-                Alert.alert('Sent', 'Connection request sent.');
-                setSearchResults((prev) => prev.filter((r) => r.id !== target.id));
+                setRegeneratingId(link.id);
+                const next = await regenerateConnectionInviteLink(householdId, link.id);
+                setInviteLinks((prev) => prev.map((x) => (x.id === link.id ? next : x)));
+                if (!next.usedAt) setQrData({ url: next.shortUrl });
               } catch (e) {
-                Alert.alert('Could not send', e instanceof Error ? e.message : 'Try again.');
+                Alert.alert('Regenerate failed', e instanceof Error ? e.message : 'Try again.');
               } finally {
-                setBusyId(null);
+                setRegeneratingId(null);
               }
             })(),
         },
@@ -134,40 +170,39 @@ export default function ConnectionsScreen() {
     );
   }
 
-  async function onAccept(conn: HouseholdConnectionRecord) {
+  function confirmRevoke(link: ConnectionInviteLinkRecord) {
     if (!householdId || !writer) return;
-    try {
-      setBusyId(conn.id);
-      await acceptConnectionRequest(householdId, conn.id);
-      await load();
-    } catch (e) {
-      Alert.alert('Accept failed', e instanceof Error ? e.message : 'Try again.');
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function onReject(conn: HouseholdConnectionRecord) {
-    if (!householdId || !writer) return;
-    Alert.alert('Reject request?', `Decline connection from ${conn.connectedHousehold.name}?`, [
+    Alert.alert('Revoke invite link?', 'Others will not be able to use this link anymore.', [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Reject',
+        text: 'Revoke',
         style: 'destructive',
         onPress: () =>
           void (async () => {
             try {
-              setBusyId(conn.id);
-              await rejectConnectionRequest(householdId, conn.id);
-              await load();
+              setBusyId(link.id);
+              await revokeConnectionInviteLink(householdId, link.id);
+              setInviteLinks((prev) => prev.filter((x) => x.id !== link.id));
             } catch (e) {
-              Alert.alert('Reject failed', e instanceof Error ? e.message : 'Try again.');
+              Alert.alert('Revoke failed', e instanceof Error ? e.message : 'Try again.');
             } finally {
               setBusyId(null);
             }
           })(),
       },
     ]);
+  }
+
+  async function shareInviteUrl() {
+    if (!qrData?.url) return;
+    try {
+      await Share.share({
+        title: `Connect on ${APP_DISPLAY_NAME}`,
+        message: `Connect our households on ${APP_DISPLAY_NAME}:\n\n${qrData.url}`,
+      });
+    } catch {
+      // dismissed
+    }
   }
 
   function onRemove(conn: HouseholdConnectionRecord) {
@@ -185,7 +220,8 @@ export default function ConnectionsScreen() {
               try {
                 setBusyId(conn.id);
                 await removeConnection(householdId, conn.id);
-                await load();
+                refreshConnections();
+                void loadInvite();
               } catch (e) {
                 Alert.alert('Remove failed', e instanceof Error ? e.message : 'Try again.');
               } finally {
@@ -205,117 +241,176 @@ export default function ConnectionsScreen() {
     );
   }
 
-  return (
-    <SafeAreaView style={styles.safe} edges={['bottom']}>
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load(); }} tintColor={theme.textSecondary} />
-        }>
-        {!writer ? (
-          <View style={styles.banner}>
-            <Text style={styles.bannerText}>Only owners and partners can manage household connections.</Text>
-          </View>
-        ) : null}
-
-        <Text style={styles.section}>Find a household</Text>
-        <Text style={styles.hint}>Search by @username (partial match). Send a request to connect.</Text>
-        <View style={styles.searchRow}>
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Username"
-            placeholderTextColor={theme.textSecondary}
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={styles.input}
-          />
-          <Pressable onPress={() => void runSearch()} style={styles.searchBtn} disabled={searching}>
-            {searching ? <ActivityIndicator color="#111827" /> : <Text style={styles.searchBtnText}>Search</Text>}
-          </Pressable>
+  const listHeader = (
+    <>
+      {!writer ? (
+        <View style={styles.banner}>
+          <Text style={styles.bannerText}>Only owners and partners can manage household connections.</Text>
         </View>
-        {searchResults.length > 0 ? (
-          <View style={styles.card}>
-            {searchResults.map((r) => (
-              <View key={r.id} style={styles.resultRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.resultName}>{r.name}</Text>
-                  <Text style={styles.resultSub}>{r.username ? `@${r.username}` : 'No username'}</Text>
-                </View>
-                <Pressable
-                  disabled={!writer || !r.username || busyId === r.id || r.id === householdId}
-                  onPress={() => void onSendRequest(r)}
-                  style={[styles.smallBtn, (!writer || !r.username || r.id === householdId) && styles.smallBtnDisabled]}>
-                  <Text style={styles.smallBtnText}>{busyId === r.id ? '…' : 'Connect'}</Text>
-                </Pressable>
-              </View>
-            ))}
-          </View>
-        ) : null}
+      ) : null}
 
-        <Text style={styles.section}>Incoming requests</Text>
-        {loading ? (
-          <ActivityIndicator color={theme.brand} style={{ marginVertical: spacing.md }} />
-        ) : pending.length === 0 ? (
-          <Text style={styles.muted}>No pending requests.</Text>
-        ) : (
-          <View style={styles.card}>
-            {pending.map((p) => (
-              <View key={p.id} style={styles.requestBlock}>
-                <Pressable onPress={() => router.push(`/connections/${p.id}`)}>
-                  <Text style={styles.resultName}>{p.connectedHousehold.name}</Text>
-                  <Text style={styles.resultSub}>
-                    {p.connectedHousehold.username ? `@${p.connectedHousehold.username}` : '—'}
-                  </Text>
-                  {p.message ? <Text style={styles.message}>&ldquo;{p.message}&rdquo;</Text> : null}
-                </Pressable>
+      <Text style={styles.section}>Invite another household</Text>
+      <Text style={styles.hint}>
+        Create a single-use link (expires in 7 days), same idea as a household member invite. Share it in Messages,
+        WhatsApp, or email — the other household opens it while signed in to accept.
+      </Text>
+      {writer ? (
+        <Pressable
+          onPress={() => void onCreateInviteLink()}
+          disabled={creatingLink}
+          style={[styles.primaryBtn, creatingLink && styles.primaryBtnDisabled]}>
+          <MaterialIcons name="add-link" size={20} color="#111827" />
+          <Text style={styles.primaryBtnText}>{creatingLink ? 'Creating…' : 'Create invite link'}</Text>
+        </Pressable>
+      ) : null}
+
+      <Text style={styles.section}>Your invite links</Text>
+      {loadingInvite ? (
+        <ActivityIndicator color={theme.brand} style={{ marginVertical: spacing.md }} />
+      ) : inviteLinks.length === 0 ? (
+        <Text style={styles.muted}>No links yet. Create one to invite another household.</Text>
+      ) : (
+        <View style={styles.card}>
+          {inviteLinks.map((link) => {
+            const used = Boolean(link.usedAt);
+            const busy = busyId === link.id || regeneratingId === link.id;
+            return (
+              <View key={link.id} style={styles.linkBlock}>
+                <Text style={styles.linkMeta}>
+                  {used ? 'Used' : 'Active'} · expires {formatInviteExpiry(link.expiresAt)}
+                </Text>
+                <Text style={styles.linkUrl} numberOfLines={1}>
+                  {link.shortUrl}
+                </Text>
                 {writer ? (
-                  <View style={styles.requestActions}>
+                  <View style={styles.linkActions}>
+                    {!used ? (
+                      <Pressable
+                        disabled={busy}
+                        onPress={() => setQrData({ url: link.shortUrl })}
+                        style={styles.smallAction}>
+                        <Text style={styles.smallActionText}>Show QR</Text>
+                      </Pressable>
+                    ) : null}
+                    {!used ? (
+                      <Pressable
+                        disabled={busy}
+                        onPress={() => confirmRegenerate(link)}
+                        style={styles.smallAction}>
+                        <Text style={styles.smallActionText}>
+                          {regeneratingId === link.id ? '…' : 'Regenerate'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
                     <Pressable
-                      disabled={busyId === p.id}
-                      onPress={() => void onAccept(p)}
-                      style={styles.acceptBtn}>
-                      <Text style={styles.acceptBtnText}>Accept</Text>
-                    </Pressable>
-                    <Pressable
-                      disabled={busyId === p.id}
-                      onPress={() => void onReject(p)}
-                      style={styles.rejectBtn}>
-                      <Text style={styles.rejectBtnText}>Reject</Text>
+                      disabled={busy}
+                      onPress={() => confirmRevoke(link)}
+                      style={[styles.smallAction, styles.smallActionDanger]}>
+                      <Text style={styles.smallActionDangerText}>Revoke</Text>
                     </Pressable>
                   </View>
                 ) : null}
               </View>
-            ))}
-          </View>
-        )}
+            );
+          })}
+        </View>
+      )}
 
-        <Text style={styles.section}>Connected households</Text>
-        {!loading && connections.length === 0 ? (
-          <Text style={styles.muted}>No connections yet. Search above to invite another household.</Text>
-        ) : null}
-        <FlatList
-          data={connections}
-          keyExtractor={(c: HouseholdConnectionRecord) => c.id}
-          scrollEnabled={false}
-          renderItem={({ item: c }: { item: HouseholdConnectionRecord }) => (
-            <Pressable style={styles.connRow} onPress={() => router.push(`/connections/${c.id}`)}>
-              <MaterialIcons name="groups" size={22} color={theme.brand} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.resultName}>{c.connectedHousehold.name}</Text>
-                <Text style={styles.resultSub}>
-                  {c.connectedHousehold.username ? `@${c.connectedHousehold.username}` : '—'}
-                </Text>
-              </View>
-              {writer ? (
-                <Pressable hitSlop={12} onPress={() => onRemove(c)} disabled={busyId === c.id}>
-                  <MaterialIcons name="link-off" size={22} color="#F87171" />
-                </Pressable>
-              ) : null}
-            </Pressable>
-          )}
+      <Text style={styles.section}>Connected households</Text>
+      <View style={styles.searchRow}>
+        <MaterialIcons name="search" size={20} color={theme.textSecondary} />
+        <TextInput
+          value={connSearch}
+          onChangeText={setConnSearch}
+          placeholder="Search by name or username"
+          placeholderTextColor={theme.textSecondary}
+          style={styles.searchInput}
+          autoCapitalize="none"
+          autoCorrect={false}
         />
-      </ScrollView>
+      </View>
+      {connError ? <Text style={styles.connError}>{connError}</Text> : null}
+    </>
+  );
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['bottom']}>
+      <FlatList
+        data={connections}
+        keyExtractor={(c: HouseholdConnectionRecord) => c.id}
+        ListHeaderComponent={listHeader}
+        renderItem={({ item: c }: { item: HouseholdConnectionRecord }) => (
+          <Pressable style={styles.connRow} onPress={() => router.push(`/connections/${c.id}`)}>
+            <MaterialIcons name="groups" size={22} color={theme.brand} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.resultName}>{c.connectedHousehold.name}</Text>
+              <Text style={styles.resultSub}>
+                {c.connectedHousehold.username ? `@${c.connectedHousehold.username}` : '—'}
+              </Text>
+            </View>
+            {writer ? (
+              <Pressable hitSlop={12} onPress={() => onRemove(c)} disabled={busyId === c.id}>
+                <MaterialIcons name="link-off" size={22} color="#F87171" />
+              </Pressable>
+            ) : null}
+          </Pressable>
+        )}
+        onEndReached={() => {
+          if (connHasMore && !connLoadingMore) void loadMoreConnections();
+        }}
+        onEndReachedThreshold={0.35}
+        ListEmptyComponent={
+          connLoading && connections.length === 0 ? (
+            <ActivityIndicator color={theme.brand} style={{ marginVertical: spacing.lg }} />
+          ) : !connLoading ? (
+            <Text style={styles.muted}>
+              {connSearch.trim() ? 'No connections match your search.' : 'No connections yet. Share an invite link.'}
+            </Text>
+          ) : null
+        }
+        ListFooterComponent={
+          connLoadingMore ? (
+            <ActivityIndicator color={theme.brand} style={{ marginVertical: spacing.md }} />
+          ) : connections.length > 0 && !connHasMore && connTotal > 0 ? (
+            <Text style={styles.endHint}>
+              {connTotal === 1 ? '1 connection' : `${connTotal} connections`}
+            </Text>
+          ) : null
+        }
+        contentContainerStyle={styles.scroll}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing || connRefreshing}
+            onRefresh={() => void onRefreshAll()}
+            tintColor={theme.textSecondary}
+          />
+        }
+      />
+
+      <Modal visible={qrData !== null} transparent animationType="fade" onRequestClose={() => setQrData(null)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setQrData(null)}>
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Share this link</Text>
+            <Text style={styles.modalHint}>Scan or tap Share to send the invite.</Text>
+            {qrData?.url ? (
+              <View style={styles.qrWrap}>
+                <QRCode value={qrData.url} size={200} backgroundColor="#FFFFFF" color="#111827" />
+              </View>
+            ) : null}
+            <Text style={styles.urlPreview} numberOfLines={2}>
+              {qrData?.url ?? ''}
+            </Text>
+            <View style={styles.modalActions}>
+              <Pressable style={styles.secondaryBtn} onPress={() => setQrData(null)}>
+                <Text style={styles.secondaryBtnText}>Close</Text>
+              </Pressable>
+              <Pressable style={styles.primaryBtnModal} onPress={() => void shareInviteUrl()}>
+                <Text style={styles.primaryBtnModalText}>Share</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -340,26 +435,43 @@ function makeStyles(theme: ReturnType<typeof useAppTheme>) {
     },
     hint: { color: theme.textSecondary, fontSize: 13, marginBottom: spacing.sm },
     muted: { color: theme.textSecondary, fontSize: 14 },
-    searchRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md },
-    input: {
-      flex: 1,
+    connError: { color: '#F87171', fontSize: 13, marginBottom: spacing.sm },
+    searchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
       borderWidth: 1,
       borderColor: theme.border,
       borderRadius: radius.md,
       paddingHorizontal: spacing.md,
       paddingVertical: 10,
-      color: theme.textPrimary,
+      marginBottom: spacing.sm,
       backgroundColor: '#111A31',
     },
-    searchBtn: {
+    searchInput: {
+      flex: 1,
+      color: theme.textPrimary,
+      fontSize: 15,
+      paddingVertical: 0,
+    },
+    endHint: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      textAlign: 'center',
+      marginBottom: spacing.md,
+    },
+    primaryBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
       backgroundColor: theme.brand,
       borderRadius: radius.md,
-      paddingHorizontal: spacing.md,
-      justifyContent: 'center',
-      minWidth: 88,
-      alignItems: 'center',
+      paddingVertical: 12,
+      marginBottom: spacing.md,
     },
-    searchBtnText: { color: '#111827', fontWeight: '700' },
+    primaryBtnDisabled: { opacity: 0.6 },
+    primaryBtnText: { color: '#111827', fontWeight: '800', fontSize: 15 },
     card: {
       borderWidth: 1,
       borderColor: theme.border,
@@ -367,44 +479,26 @@ function makeStyles(theme: ReturnType<typeof useAppTheme>) {
       backgroundColor: '#111A31',
       marginBottom: spacing.md,
     },
-    resultRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
+    linkBlock: {
       padding: spacing.md,
       borderBottomWidth: 1,
       borderBottomColor: theme.border,
-      gap: spacing.sm,
     },
-    resultName: { color: theme.textPrimary, fontWeight: '700', fontSize: 15 },
-    resultSub: { color: theme.textSecondary, fontSize: 13, marginTop: 2 },
-    smallBtn: {
-      backgroundColor: theme.brand,
-      paddingHorizontal: spacing.md,
+    linkMeta: { color: theme.textSecondary, fontSize: 12, marginBottom: 4 },
+    linkUrl: { color: theme.textPrimary, fontSize: 13 },
+    linkActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: spacing.sm },
+    smallAction: {
+      paddingHorizontal: 12,
       paddingVertical: 8,
-      borderRadius: radius.full,
-    },
-    smallBtnDisabled: { opacity: 0.4 },
-    smallBtnText: { color: '#111827', fontWeight: '700', fontSize: 13 },
-    requestBlock: { padding: spacing.md, borderBottomWidth: 1, borderBottomColor: theme.border },
-    message: { color: theme.textSecondary, fontSize: 14, fontStyle: 'italic', marginTop: spacing.sm },
-    requestActions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md },
-    acceptBtn: {
-      flex: 1,
-      backgroundColor: '#166534',
-      paddingVertical: 10,
       borderRadius: radius.md,
-      alignItems: 'center',
-    },
-    acceptBtnText: { color: '#F0FDF4', fontWeight: '700' },
-    rejectBtn: {
-      flex: 1,
       borderWidth: 1,
       borderColor: theme.border,
-      paddingVertical: 10,
-      borderRadius: radius.md,
-      alignItems: 'center',
     },
-    rejectBtnText: { color: '#F87171', fontWeight: '700' },
+    smallActionText: { color: theme.textPrimary, fontWeight: '700', fontSize: 12 },
+    smallActionDanger: { borderColor: 'rgba(248,113,113,0.4)' },
+    smallActionDangerText: { color: '#F87171', fontWeight: '700', fontSize: 12 },
+    resultName: { color: theme.textPrimary, fontWeight: '700', fontSize: 15 },
+    resultSub: { color: theme.textSecondary, fontSize: 13, marginTop: 2 },
     connRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -414,5 +508,44 @@ function makeStyles(theme: ReturnType<typeof useAppTheme>) {
       borderBottomColor: theme.border,
       backgroundColor: '#111A31',
     },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.65)',
+      justifyContent: 'center',
+      padding: spacing.lg,
+    },
+    modalCard: {
+      backgroundColor: '#111A31',
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    modalTitle: { color: theme.textPrimary, fontSize: 18, fontWeight: '800' },
+    modalHint: { color: theme.textSecondary, fontSize: 13, marginTop: spacing.xs, marginBottom: spacing.md },
+    qrWrap: {
+      alignSelf: 'center',
+      padding: spacing.sm,
+      backgroundColor: '#fff',
+      borderRadius: radius.md,
+      marginBottom: spacing.md,
+    },
+    urlPreview: { color: theme.textSecondary, fontSize: 11, marginBottom: spacing.md },
+    modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm },
+    secondaryBtn: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    secondaryBtnText: { color: theme.textPrimary, fontWeight: '700' },
+    primaryBtnModal: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: radius.md,
+      backgroundColor: theme.brand,
+    },
+    primaryBtnModalText: { color: '#111827', fontWeight: '800' },
   });
 }

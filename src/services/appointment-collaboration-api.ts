@@ -132,11 +132,16 @@ export async function listAppointmentMessages(
   }
 }
 
-export async function sendAppointmentMessage(appointmentId: string, body: string): Promise<AppointmentMessageRecord> {
+export async function sendAppointmentMessage(
+  appointmentId: string,
+  body: string,
+  mentions?: string[]
+): Promise<AppointmentMessageRecord> {
   try {
-    const res = await api.post<{ data: AppointmentMessageApi }>(`${API_PREFIX}/appointments/${appointmentId}/messages`, {
-      body: body.trim(),
-    });
+    const trimmed = body.trim();
+    const json: { body: string; mentions?: string[] } = { body: trimmed };
+    if (mentions?.length) json.mentions = mentions;
+    const res = await api.post<{ data: AppointmentMessageApi }>(`${API_PREFIX}/appointments/${appointmentId}/messages`, json);
     const m = res.data;
     return {
       id: m.id,

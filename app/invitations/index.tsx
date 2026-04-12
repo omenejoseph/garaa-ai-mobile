@@ -1,5 +1,5 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -12,6 +12,8 @@ import {
   rejectUserInvitation,
   type HouseholdInvitationRecord,
 } from '@/src/services/invitations-api';
+import { memberRoleDisplayLabel } from '@/src/types/membership';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 export default function UserInvitationsScreen() {
   const theme = useAppTheme();
@@ -24,18 +26,26 @@ export default function UserInvitationsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const listReq = useRequestGeneration();
+
   const load = useCallback(async () => {
+    const gen = listReq.next();
     try {
       setLoading(true);
       const { invitations } = await listUserInvitations({ perPage: 100 });
+      if (!listReq.isCurrent(gen)) return;
       setItems(invitations.filter((i) => i.status === 'pending'));
     } catch (e) {
-      Alert.alert('Invitations', e instanceof Error ? e.message : 'Could not load.');
+      if (listReq.isCurrent(gen)) {
+        Alert.alert('Invitations', e instanceof Error ? e.message : 'Could not load.');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (listReq.isCurrent(gen)) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, []);
+  }, [listReq]);
 
   useEffect(() => {
     if (!isHydrating && !isAuthenticated) {
@@ -43,10 +53,13 @@ export default function UserInvitationsScreen() {
     }
   }, [isAuthenticated, isHydrating, router]);
 
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
   useFocusEffect(
     useCallback(() => {
-      if (isAuthenticated && !isHydrating) void load();
-    }, [isAuthenticated, isHydrating, load])
+      if (isAuthenticated && !isHydrating) void loadRef.current();
+    }, [isAuthenticated, isHydrating])
   );
 
   async function onAccept(inv: HouseholdInvitationRecord) {
@@ -113,7 +126,7 @@ export default function UserInvitationsScreen() {
               <View key={inv.id} style={styles.card}>
                 <Text style={styles.hhName}>{inv.householdName ?? 'Household'}</Text>
                 <Text style={styles.meta}>
-                  Role: {inv.role} ·{' '}
+                  Role: {memberRoleDisplayLabel(inv.role)} ·{' '}
                   {inv.channel === 'sms' ? 'SMS' : inv.channel === 'link' ? 'Link' : 'Email'}{' '}
                   {inv.contact ?? ''}
                 </Text>

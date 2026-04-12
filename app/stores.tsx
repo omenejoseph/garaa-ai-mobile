@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
 import { createShop, deleteShop, listShops, type ShopRecord } from '@/src/services/shops-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 export default function StoresScreen() {
   const theme = useAppTheme();
@@ -33,26 +34,39 @@ export default function StoresScreen() {
   const [createNotes, setCreateNotes] = useState('');
   const [creatingStore, setCreatingStore] = useState(false);
 
+  const listReq = useRequestGeneration();
+
   const reload = useCallback(async (opts?: { asRefresh?: boolean }) => {
     const asRefresh = opts?.asRefresh ?? false;
+    const gen = listReq.next();
     try {
       if (asRefresh) setRefreshing(true);
       else setLoading(true);
-      setError(null);
+      if (listReq.isCurrent(gen)) {
+        setError(null);
+      }
       const rows = await listShops();
+      if (!listReq.isCurrent(gen)) return;
       setShops(rows);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load stores.');
+      if (listReq.isCurrent(gen)) {
+        setError(e instanceof Error ? e.message : 'Could not load stores.');
+      }
     } finally {
-      if (asRefresh) setRefreshing(false);
-      else setLoading(false);
+      if (listReq.isCurrent(gen)) {
+        if (asRefresh) setRefreshing(false);
+        else setLoading(false);
+      }
     }
-  }, []);
+  }, [listReq]);
+
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
 
   useFocusEffect(
     useCallback(() => {
-      void reload();
-    }, [reload])
+      void reloadRef.current();
+    }, [])
   );
 
   function openCreate() {

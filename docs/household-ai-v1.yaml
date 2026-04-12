@@ -110,6 +110,16 @@ paths:
     $ref: 'paths/connections.yaml#/reject'
   /households/{householdId}/connections/{connectionId}:
     $ref: 'paths/connections.yaml#/item'
+  /households/{householdId}/connections/invite-link:
+    $ref: 'paths/connections.yaml#/invite-link-generate'
+  /households/{householdId}/connections/invite-links:
+    $ref: 'paths/connections.yaml#/invite-link-collection'
+  /households/{householdId}/connections/invite-links/{inviteLinkId}/regenerate:
+    $ref: 'paths/connections.yaml#/invite-link-regenerate'
+  /households/{householdId}/connections/invite-links/{inviteLinkId}:
+    $ref: 'paths/connections.yaml#/invite-link-item'
+  /connections/invite-links/accept:
+    $ref: 'paths/connections.yaml#/invite-link-accept'
 
   # Members
   /households/{householdId}/members:
@@ -144,6 +154,8 @@ paths:
     $ref: 'paths/appointments.yaml#/collection'
   /appointments/{appointmentId}:
     $ref: 'paths/appointments.yaml#/item'
+  /appointments/{appointmentId}/cancel:
+    $ref: 'paths/appointments.yaml#/cancel'
 
   # Shops
   /shops:
@@ -643,7 +655,7 @@ components:
 
     User:
       type: object
-      required: [id, name, email, ai_credits, households, created_at, updated_at]
+      required: [id, name, email, households, created_at, updated_at]
       properties:
         id:
           type: string
@@ -659,10 +671,6 @@ components:
         phone:
           type: string
           nullable: true
-        ai_credits:
-          type: integer
-          description: Number of AI credits available
-          example: 100
         email_verified_at:
           type: string
           format: date-time
@@ -814,6 +822,18 @@ components:
             type: integer
             minimum: 0
             maximum: 40320
+        scope:
+          type: string
+          enum: [this, this_and_future, all]
+          default: this
+          description: |
+            Series propagation scope. `this` (default) updates only this
+            appointment. `this_and_future` updates this appointment and every
+            sibling in the same series with `starts_at` >= this one. `all`
+            updates every sibling in the series. For appointments without a
+            `series_id` (singletons or feed events with no recurrence link),
+            this falls back to `this`. Works for both native recurring
+            appointments and synced calendar series.
 
     AppointmentReminderSettingsResponse:
       type: object
@@ -1037,7 +1057,7 @@ components:
 
     Household:
       type: object
-      required: [id, name, owner_user_id, created_at, updated_at]
+      required: [id, name, owner_user_id, ai_credits, created_at, updated_at]
       properties:
         id:
           type: string
@@ -1053,6 +1073,10 @@ components:
         storage_slug:
           type: string
           nullable: true
+        ai_credits:
+          type: integer
+          description: AI credits available to the household pool (shared by all members).
+          example: 100
         created_at:
           type: string
           format: date-time
@@ -1302,6 +1326,10 @@ components:
           maximum: 365
           nullable: true
           description: "Interval in days between occurrences (e.g. 7 for weekly, 30 for monthly)"
+        is_private:
+          type: boolean
+          default: false
+          description: "When true, the task is only visible to the creator and auto-assigned to them."
 
     UpdateTaskRequest:
       type: object
@@ -1330,6 +1358,9 @@ components:
           type: string
           enum: [this, this_and_future, all]
           description: "For recurring tasks: which occurrences to update"
+        is_private:
+          type: boolean
+          description: "Set to true to make the task private (visible only to creator)."
 
     Task:
       type: object
@@ -1376,6 +1407,9 @@ components:
           type: integer
           nullable: true
           description: "Interval in days between occurrences"
+        is_private:
+          type: boolean
+          description: "Whether this task is private (visible only to the creator)."
         series_id:
           type: string
           format: uuid
@@ -1440,6 +1474,12 @@ components:
         body:
           type: string
           maxLength: 5000
+        mentions:
+          type: array
+          description: User IDs to mention in this comment. Mentioned users receive a distinct notification.
+          items:
+            type: string
+            format: uuid
 
     TaskMessageResponse:
       type: object
@@ -1586,6 +1626,11 @@ components:
           description: "Appointment type"
         title:
           type: string
+        status:
+          type: string
+          enum: [scheduled, cancelled]
+          default: scheduled
+          description: "Appointment status"
         location:
           type: string
           nullable: true
@@ -3429,6 +3474,12 @@ components:
         body:
           type: string
           maxLength: 5000
+        mentions:
+          type: array
+          description: User IDs to mention in this message. Mentioned users receive a distinct notification.
+          items:
+            type: string
+            format: uuid
 
     InviteUserToAppointmentRequest:
       type: object

@@ -13,12 +13,15 @@
       "bundleIdentifier": "com.runoomene.garaaai",
       "googleServicesFile": "./credentials/firebase/GoogleService-Info.plist",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "GaraaAI uses your microphone to record and send voice messages to the assistant.",
-        "NSCameraUsageDescription": "GaraaAI uses the camera to capture photos you share with the assistant.",
-        "NSPhotoLibraryUsageDescription": "GaraaAI can access photos you choose to share with the assistant.",
-        "NSPhotoLibraryAddUsageDescription": "GaraaAI may save captured photos when you share them with the assistant.",
-        "NSContactsUsageDescription": "GaraaAI can import people from your contacts for keep-in-touch, and uses phone numbers when you invite someone by SMS.",
-        "ITSAppUsesNonExemptEncryption": false
+        "NSMicrophoneUsageDescription": "GaraaAI uses the microphone for voice messages and voice input to the assistant.",
+        "NSCameraUsageDescription": "GaraaAI uses the camera for your profile photo, to share images with the assistant, and to attach photos in documents or support.",
+        "NSPhotoLibraryUsageDescription": "GaraaAI accesses your photo library to choose images for your profile, the assistant, documents, or support attachments.",
+        "NSContactsUsageDescription": "GaraaAI reads contacts so you can import people into keep-in-touch lists and choose phone numbers when inviting others.",
+        "ITSAppUsesNonExemptEncryption": false,
+        "LSApplicationQueriesSchemes": [
+          "whatsapp",
+          "whatsapp-s"
+        ]
       }
     },
     "android": {
@@ -49,6 +52,7 @@
       "favicon": "./assets/images/garaa-favicon.png"
     },
     "plugins": [
+      "./plugins/withWhatsappAndroidQueries.js",
       "expo-dev-client",
       "expo-router",
       "expo-apple-authentication",
@@ -64,21 +68,21 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "GaraaAI uses your microphone to record and send voice messages to the assistant."
+          "microphonePermission": "GaraaAI uses the microphone for voice messages and voice input to the assistant."
         }
       ],
       "@react-native-community/datetimepicker",
       [
         "expo-image-picker",
         {
-          "photosPermission": "GaraaAI accesses photos you select to share with the assistant.",
-          "cameraPermission": "GaraaAI uses the camera to capture photos for the assistant."
+          "photosPermission": "GaraaAI accesses your photo library to choose images for your profile, the assistant, documents, or support attachments.",
+          "cameraPermission": "GaraaAI uses the camera for your profile photo, the assistant, documents, or support."
         }
       ],
       [
         "expo-contacts",
         {
-          "contactsPermission": "Allow GaraaAI to access contacts to import people for keep-in-touch and to choose a phone number for invitations."
+          "contactsPermission": "GaraaAI reads contacts so you can import people into keep-in-touch lists and choose phone numbers when inviting others."
         }
       ],
       [
@@ -90,7 +94,8 @@
           "enableBackgroundRemoteNotifications": true
         }
       ],
-      "expo-iap"
+      "expo-iap",
+      "expo-localization"
     ],
     "experiments": {
       "typedRoutes": true,

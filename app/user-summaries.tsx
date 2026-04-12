@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Href, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { Href, useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
 import { listUserSummaries, type SummaryRecord, type SummaryType } from '@/src/services/summaries-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 function formatSummaryWhen(iso: string): string {
   if (!iso) return '';
@@ -45,46 +46,59 @@ export default function UserSummariesScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const typeParam = filter === 'all' ? undefined : filter;
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const listReq = useRequestGeneration();
 
   const fetchPage = useCallback(
     async (nextPage: number, mode: 'replace' | 'append') => {
-      const { summaries, meta } = await listUserSummaries({
-        page: nextPage,
-        perPage: PER_PAGE,
-        type: typeParam,
-      });
-      setTotal(meta.total);
-      setPage(meta.current_page);
-      setRows((prev) => (mode === 'append' ? [...prev, ...summaries] : summaries));
+      const gen = listReq.next();
+      const typeParam = filterRef.current === 'all' ? undefined : filterRef.current;
+      try {
+        const { summaries, meta } = await listUserSummaries({
+          page: nextPage,
+          perPage: PER_PAGE,
+          type: typeParam,
+        });
+        if (!listReq.isCurrent(gen)) return;
+        setTotal(meta.total);
+        setPage(meta.current_page);
+        setRows((prev) => (mode === 'append' ? [...prev, ...summaries] : summaries));
+      } catch (e) {
+        if (listReq.isCurrent(gen)) throw e;
+      }
     },
-    [typeParam]
+    [listReq]
   );
 
-  const loadInitial = useCallback(async () => {
-    setError(null);
-    try {
-      await fetchPage(1, 'replace');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load summaries.');
-      setRows([]);
-    }
-  }, [fetchPage]);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
+  const loadInitial = useCallback(
+    async (opts?: { withListLoading?: boolean }) => {
+      const withListLoading = opts?.withListLoading ?? false;
+      setError(null);
+      if (withListLoading) setLoading(true);
       try {
-        await loadInitial();
+        await fetchPage(1, 'replace');
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not load summaries.');
+        setRows([]);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (withListLoading) setLoading(false);
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [loadInitial]);
+    },
+    [fetchPage]
+  );
+
+  const loadInitialRef = useRef(loadInitial);
+  loadInitialRef.current = loadInitial;
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadInitialRef.current({ withListLoading: true });
+      return () => {
+        listReq.next();
+      };
+    }, [listReq])
+  );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -116,7 +130,11 @@ export default function UserSummariesScreen() {
   const filterPill = (label: string, value: 'all' | SummaryType) => (
     <Pressable
       key={value}
-      onPress={() => setFilter(value)}
+      onPress={() => {
+        filterRef.current = value;
+        setFilter(value);
+        void loadInitialRef.current({ withListLoading: true });
+      }}
       style={[styles.pill, filter === value && styles.pillActive]}>
       <Text style={[styles.pillText, filter === value && styles.pillTextActive]}>{label}</Text>
     </Pressable>

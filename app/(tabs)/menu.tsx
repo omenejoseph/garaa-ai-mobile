@@ -12,9 +12,11 @@ import { getAiCreditBalance, getUserProfile, type UserProfile } from '@/src/serv
 import { clearGaraaLocalStorageForDev } from '@/src/dev/clear-garaa-local-storage';
 import { usePreAuthOnboarding } from '@/src/onboarding/pre-auth-onboarding-context';
 import { useSubscription } from '@/src/subscription/subscription-context';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 type MenuItem = {
   href:
+    | '/tasks'
     | '/documents'
     | '/user-settings'
     | '/household'
@@ -29,9 +31,10 @@ type MenuItem = {
     | '/subscribe';
   title: string;
   subtitle: string;
-  /** When true, non-subscribers get a subscribe prompt instead of navigating. */
+  /** When set, unsubscribed users (after subscription state loads) are sent to Garaa+ instead of this route. */
   requiresGaraaPlus?: boolean;
   icon:
+    | 'check-circle'
     | 'description'
     | 'notifications'
     | 'group'
@@ -47,86 +50,117 @@ type MenuItem = {
     | 'workspace-premium';
 };
 
-const MENU_ITEMS: MenuItem[] = [
+type MenuGroup = {
+  title: string;
+  items: MenuItem[];
+};
+
+const MENU_GROUPS: MenuGroup[] = [
   {
-    href: '/subscribe',
-    title: 'Garaa+',
-    subtitle: 'Subscribe or restore purchases',
-    icon: 'workspace-premium',
+    title: 'Subscription & profile',
+    items: [
+      {
+        href: '/subscribe',
+        title: 'Garaa+',
+        subtitle: 'Subscribe or restore purchases',
+        icon: 'workspace-premium',
+      },
+      {
+        href: '/user-settings',
+        title: 'User settings',
+        subtitle: 'Summaries, keep in touch, and appointment reminders',
+        icon: 'settings',
+        requiresGaraaPlus: true,
+      },
+    ],
   },
   {
-    href: '/user-settings',
-    title: 'User settings',
-    subtitle: 'Summaries, keep in touch, and appointment reminders',
-    icon: 'settings',
-    requiresGaraaPlus: true,
+    title: 'Planning, calendar & files',
+    items: [
+      {
+        href: '/tasks',
+        title: 'Tasks',
+        subtitle: 'Household to-dos and due dates',
+        icon: 'check-circle',
+      },
+      {
+        href: '/meal-plans',
+        title: 'Meal plans',
+        subtitle: 'Menus and meals on the calendar',
+        icon: 'restaurant',
+        requiresGaraaPlus: true,
+      },
+      {
+        href: '/calendar-settings',
+        title: 'Calendar settings',
+        subtitle: 'ICS feeds, public holidays, and export link',
+        icon: 'sync',
+        requiresGaraaPlus: true,
+      },
+      {
+        href: '/user-summaries',
+        title: 'Daily summaries',
+        subtitle: 'Past morning and evening briefings',
+        icon: 'auto-awesome',
+        requiresGaraaPlus: true,
+      },
+      {
+        href: '/documents',
+        title: 'Documents',
+        subtitle: 'Household files and paperwork',
+        icon: 'description',
+        requiresGaraaPlus: true,
+      },
+    ],
   },
   {
-    href: '/support',
-    title: 'Help & support',
-    subtitle: 'Ask a question or report a problem',
-    icon: 'help-outline',
+    title: 'Household & people',
+    items: [
+      {
+        href: '/household',
+        title: 'Household',
+        subtitle: 'Members, invites, and name',
+        icon: 'group',
+      },
+      {
+        href: '/invitations',
+        title: 'Invitations',
+        subtitle: 'Household invites sent to you',
+        icon: 'mail-outline',
+      },
+      {
+        href: '/connections',
+        title: 'Connections',
+        subtitle: 'Link households and share appointments',
+        icon: 'groups',
+        requiresGaraaPlus: true,
+      },
+      {
+        href: '/linkups',
+        title: 'Linkups',
+        subtitle: 'Schedule shared events with connections',
+        icon: 'event-available',
+        requiresGaraaPlus: true,
+      },
+      {
+        href: '/contacts',
+        title: 'Contacts',
+        subtitle: 'Friends and family for keep-in-touch weeks',
+        icon: 'contact-page',
+        requiresGaraaPlus: true,
+      },
+    ],
   },
   {
-    href: '/invitations',
-    title: 'Invitations',
-    subtitle: 'Household invites sent to you',
-    icon: 'mail-outline',
-  },
-  {
-    href: '/meal-plans',
-    title: 'Meal plans',
-    subtitle: 'Menus and meals on the calendar',
-    icon: 'restaurant',
-    requiresGaraaPlus: true,
-  },
-  {
-    href: '/calendar-settings',
-    title: 'Calendar sync',
-    subtitle: 'ICS feeds, public holidays, and export link',
-    icon: 'sync',
-    requiresGaraaPlus: true,
-  },
-  {
-    href: '/documents',
-    title: 'Documents',
-    subtitle: 'Household files and paperwork',
-    icon: 'description',
-    requiresGaraaPlus: true,
-  },
-  {
-    href: '/connections',
-    title: 'Connections',
-    subtitle: 'Link households and share appointments',
-    icon: 'groups',
-    requiresGaraaPlus: true,
-  },
-  {
-    href: '/linkups',
-    title: 'Linkups',
-    subtitle: 'Schedule shared events with connections',
-    icon: 'event-available',
-    requiresGaraaPlus: true,
-  },
-  {
-    href: '/user-summaries',
-    title: 'Daily summaries',
-    subtitle: 'Past morning and evening briefings',
-    icon: 'auto-awesome',
-    requiresGaraaPlus: true,
-  },
-  {
-    href: '/contacts',
-    title: 'Contacts',
-    subtitle: 'Friends and family for keep-in-touch weeks',
-    icon: 'contact-page',
-    requiresGaraaPlus: true,
-  },
-  {
-    href: '/household',
-    title: 'Household',
-    subtitle: 'Members, invites, and name',
-    icon: 'group',
+    title: 'Support',
+    items: [
+      {
+        href: '/support',
+        title: 'Help & support',
+        subtitle: 'Ask a question or report a problem',
+        icon: 'help-outline',
+      },
+    ],
   },
 ];
 
@@ -135,19 +169,23 @@ export default function MenuScreen() {
   const styles = makeStyles(theme);
   const router = useRouter();
   const { user, patchSessionUser, signOut } = useAuth();
-  const { isSubscribed } = useSubscription();
   const { refreshFromStorage } = usePreAuthOnboarding();
+  const { isSubscribed, backendLoaded } = useSubscription();
 
   const [profileDetail, setProfileDetail] = useState<UserProfile | null>(null);
   const [aiCredits, setAiCredits] = useState<number | null>(null);
+  /** Menu section keys are collapsed unless explicitly set to `true`. */
+  const [menuGroupExpanded, setMenuGroupExpanded] = useState<Record<string, boolean>>({});
+
+  const menuReq = useRequestGeneration();
 
   useFocusEffect(
     useCallback(() => {
-      let cancelled = false;
-      (async () => {
+      const gen = menuReq.next();
+      void (async () => {
         try {
           const [p, credits] = await Promise.all([getUserProfile(), getAiCreditBalance()]);
-          if (cancelled) return;
+          if (!menuReq.isCurrent(gen)) return;
           setProfileDetail(p);
           setAiCredits(credits);
           await patchSessionUser({
@@ -158,16 +196,13 @@ export default function MenuScreen() {
             profilePictureUrl: p.profile_picture_url,
           });
         } catch {
-          if (!cancelled) {
+          if (menuReq.isCurrent(gen)) {
             setProfileDetail(null);
             setAiCredits(null);
           }
         }
       })();
-      return () => {
-        cancelled = true;
-      };
-    }, [patchSessionUser])
+    }, [patchSessionUser, menuReq])
   );
 
   const displayName = profileDetail?.name ?? user?.name ?? 'Guest';
@@ -176,7 +211,7 @@ export default function MenuScreen() {
   const avatarUri = profileDetail?.profile_picture_url ?? user?.profilePictureUrl ?? null;
 
   function onMenuItemPress(item: MenuItem) {
-    if (item.requiresGaraaPlus && !isSubscribed) {
+    if (item.requiresGaraaPlus && backendLoaded && !isSubscribed) {
       const feature = item.href.replace(/^\//, '');
       router.push({ pathname: '/subscribe', params: { feature } });
       return;
@@ -184,8 +219,17 @@ export default function MenuScreen() {
     router.push(item.href);
   }
 
+  function toggleMenuGroup(groupTitle: string) {
+    setMenuGroupExpanded((prev) => {
+      if (prev[groupTitle] === true) {
+        return {};
+      }
+      return Object.fromEntries(MENU_GROUPS.map((g) => [g.title, g.title === groupTitle]));
+    });
+  }
+
   return (
-    <Screen title="Menu" subtitle="Your account and household tools.">
+    <Screen safeAreaEdges={['top', 'left', 'right']}>
       <View style={styles.profileCard}>
         <View style={styles.profileTop}>
           <View style={styles.avatarWrap}>
@@ -227,23 +271,59 @@ export default function MenuScreen() {
       </View>
 
       <View style={styles.list}>
-        {MENU_ITEMS.map((item) => (
-          <Pressable
-            key={item.href}
-            onPress={() => onMenuItemPress(item)}
-            style={({ pressed }: { pressed: boolean }) => [styles.row, pressed && styles.rowPressed]}
-            accessibilityRole="button"
-            accessibilityLabel={item.title}>
-            <View style={styles.rowIcon}>
-              <MaterialIcons name={item.icon} size={22} color={theme.brand} />
+        {MENU_GROUPS.map((group, groupIndex) => {
+          const expanded = menuGroupExpanded[group.title] === true;
+          return (
+            <View
+              key={group.title}
+              style={[styles.menuGroup, groupIndex > 0 && styles.menuGroupSpaced]}>
+              <Pressable
+                onPress={() => toggleMenuGroup(group.title)}
+                style={({ pressed }: { pressed: boolean }) => [
+                  styles.groupHeader,
+                  expanded && styles.groupHeaderExpanded,
+                  pressed && styles.groupHeaderPressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={`${group.title}. ${expanded ? 'Expanded' : 'Collapsed'}. Double tap to ${expanded ? 'collapse' : 'expand'}.`}
+                accessibilityState={{ expanded }}>
+                <Text
+                  style={[styles.groupHeaderTitle, expanded && styles.groupHeaderTitleExpanded]}
+                  numberOfLines={2}>
+                  {group.title}
+                </Text>
+                <MaterialIcons
+                  name={expanded ? 'expand-less' : 'expand-more'}
+                  size={26}
+                  color={expanded ? theme.brand : theme.textSecondary}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no"
+                />
+              </Pressable>
+              {expanded ? (
+                <View style={styles.groupItems}>
+                  {group.items.map((item) => (
+                    <Pressable
+                      key={item.href}
+                      onPress={() => onMenuItemPress(item)}
+                      style={({ pressed }: { pressed: boolean }) => [styles.row, pressed && styles.rowPressed]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${group.title}: ${item.title}`}>
+                      <View style={styles.rowIcon}>
+                        <MaterialIcons name={item.icon} size={22} color={theme.brand} />
+                      </View>
+                      <View style={styles.rowText}>
+                        <Text style={styles.rowTitle}>{item.title}</Text>
+                        <Text style={styles.rowSubtitle}>{item.subtitle}</Text>
+                      </View>
+                      <MaterialIcons name="chevron-right" size={22} color={theme.textSecondary} />
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
             </View>
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>{item.title}</Text>
-              <Text style={styles.rowSubtitle}>{item.subtitle}</Text>
-            </View>
-            <MaterialIcons name="chevron-right" size={22} color={theme.textSecondary} />
-          </Pressable>
-        ))}
+          );
+        })}
 
         <Pressable
           onPress={() => {
@@ -393,6 +473,44 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       fontWeight: '900',
     },
     list: {
+      gap: 0,
+    },
+    menuGroup: {
+      gap: spacing.sm,
+    },
+    menuGroupSpaced: {
+      marginTop: spacing.md,
+    },
+    groupHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      backgroundColor: theme.surface,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: theme.border,
+      paddingVertical: spacing.md,
+      paddingHorizontal: spacing.md,
+    },
+    groupHeaderExpanded: {
+      borderColor: theme.brand,
+      borderWidth: 2,
+      backgroundColor: theme.surfaceAlt,
+    },
+    groupHeaderPressed: {
+      opacity: 0.92,
+    },
+    groupHeaderTitle: {
+      flex: 1,
+      color: theme.textPrimary,
+      fontSize: 18,
+      fontWeight: '700',
+    },
+    groupHeaderTitleExpanded: {
+      fontWeight: '800',
+    },
+    groupItems: {
       gap: spacing.sm,
     },
     row: {

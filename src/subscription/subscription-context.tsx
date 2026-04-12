@@ -19,6 +19,7 @@ import { getUserFriendlyApiMessage } from '@/src/services/api-errors-core';
 import {
   getHouseholdSubscription,
   getSubscriptionPlans,
+  isHouseholdSubscriptionEntitled,
   verifyHouseholdSubscriptionPurchase,
   type HouseholdSubscription,
   type SubscriptionPlanCatalogItem,
@@ -32,7 +33,7 @@ type SubscriptionContextValue = {
   connected: boolean;
   subscriptions: ProductSubscription[];
   activeSubscriptions: ActiveSubscription[];
-  /** Entitlement: backend when loaded, otherwise store on native only. */
+  /** Entitlement from GET /households/:id/subscription only (not App Store / Play receipts). */
   isSubscribed: boolean;
   backendSubscription: HouseholdSubscription | null;
   backendLoaded: boolean;
@@ -105,7 +106,7 @@ function SubscriptionProviderWeb({ children }: PropsWithChildren) {
     void fetchBackendSub();
   }, [fetchBackendSub]);
 
-  const isSubscribed = backendSub?.status === 'active';
+  const isSubscribed = backendLoaded && isHouseholdSubscriptionEntitled(backendSub);
 
   const refreshAll = useCallback(async () => {
     await Promise.all([fetchPlanCatalog(), fetchBackendSub()]);
@@ -238,12 +239,7 @@ function SubscriptionProviderNative({ children }: PropsWithChildren) {
     reconnect,
   } = iap;
 
-  const iapActive = useMemo(
-    () => activeSubscriptions.some((s) => s.isActive && storeSkus.includes(s.productId)),
-    [activeSubscriptions, storeSkus]
-  );
-
-  const isSubscribed = backendLoaded ? backendSub?.status === 'active' : iapActive;
+  const isSubscribed = backendLoaded && isHouseholdSubscriptionEntitled(backendSub);
 
   finishRef.current = async (purchase: Purchase) => {
     const hid = householdIdRef.current;

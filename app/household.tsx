@@ -8,6 +8,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
 } from 'react';
@@ -30,6 +31,7 @@ import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/src/auth/auth-context';
+import { APP_HOME_HREF, navigateBackOrReplace } from '@/src/navigation/navigate-back-or-replace';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
 import { getHousehold, updateHousehold } from '@/src/services/household-api';
@@ -45,11 +47,14 @@ import {
   type HouseholdMember,
   type MemberRole,
 } from '@/src/services/members-api';
-import type {
-  HouseholdInvitationRecord,
-  InvitationStatus,
-  MemberRelationship,
-  InvitationChannel,
+import {
+  memberRoleDisplayLabel,
+  memberRoleSelectionDescription,
+  memberRoleSelectionHelpAlertBody,
+  type HouseholdInvitationRecord,
+  type InvitationStatus,
+  type MemberRelationship,
+  type InvitationChannel,
 } from '@/src/types/membership';
 import {
   buildInternationalPhone,
@@ -60,6 +65,7 @@ import {
   splitE164Digits,
   validateInvitePhoneParts,
 } from '@/src/utils/international-phone';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 const ROLES: MemberRole[] = ['owner', 'partner', 'delegate'];
 
@@ -128,12 +134,8 @@ export default function HouseholdScreen() {
   const navigation = useNavigation();
 
   const leaveHousehold = useCallback(() => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-    router.replace('/(tabs)');
-  }, [router]);
+    navigateBackOrReplace(router, { navigation, fallback: APP_HOME_HREF });
+  }, [router, navigation]);
 
   const applyHouseholdHeader = useCallback(() => {
     navigation.setOptions({
@@ -206,14 +208,21 @@ export default function HouseholdScreen() {
     setCountryPickerFor('edit');
   }, []);
 
+  const householdIdRef = useRef(householdId);
+  householdIdRef.current = householdId ?? null;
+  const householdReq = useRequestGeneration();
+
   const load = useCallback(
     async (opts?: { asRefresh?: boolean }) => {
       if (!householdId) return;
+      const targetHid = householdId;
+      const gen = householdReq.next();
       const asRefresh = opts?.asRefresh ?? false;
       try {
         if (asRefresh) setRefreshing(true);
         else setIsLoading(true);
-        const [h, list] = await Promise.all([getHousehold(householdId), listHouseholdMembersDetailed(householdId)]);
+        const [h, list] = await Promise.all([getHousehold(targetHid), listHouseholdMembersDetailed(targetHid)]);
+        if (!householdReq.isCurrent(gen) || householdIdRef.current !== targetHid) return;
         setHouseholdName(h.name);
         setNameDraft(h.name);
         setHouseholdUsername(h.username);
@@ -224,9 +233,11 @@ export default function HouseholdScreen() {
           : false;
         if (viewerIsOwner) {
           try {
-            const { invitations } = await listHouseholdInvitations(householdId, { perPage: 100 });
+            const { invitations } = await listHouseholdInvitations(targetHid, { perPage: 100 });
+            if (!householdReq.isCurrent(gen) || householdIdRef.current !== targetHid) return;
             setHouseholdInvitations(invitations);
           } catch (invErr) {
+            if (!householdReq.isCurrent(gen) || householdIdRef.current !== targetHid) return;
             setHouseholdInvitations([]);
             const msg = invErr instanceof Error ? invErr.message : 'Could not load household invitations.';
             Alert.alert('Invitations', msg);
@@ -235,14 +246,18 @@ export default function HouseholdScreen() {
           setHouseholdInvitations([]);
         }
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to load household.';
-        Alert.alert('Error', message);
+        if (householdReq.isCurrent(gen) && householdIdRef.current === targetHid) {
+          const message = error instanceof Error ? error.message : 'Failed to load household.';
+          Alert.alert('Error', message);
+        }
       } finally {
-        if (asRefresh) setRefreshing(false);
-        else setIsLoading(false);
+        if (householdReq.isCurrent(gen) && householdIdRef.current === targetHid) {
+          if (asRefresh) setRefreshing(false);
+          else setIsLoading(false);
+        }
       }
     },
-    [householdId, user?.id]
+    [householdId, user?.id, householdReq]
   );
 
   const isHouseholdOwner = useMemo(() => {
@@ -557,9 +572,9 @@ export default function HouseholdScreen() {
       return;
     }
 
-    Alert.alert(`Role for ${member.user.name}`, 'Choose a role', [
+    Alert.alert(`Role for ${member.user.name}`, memberRoleSelectionHelpAlertBody(), [
       ...ROLES.filter((r) => r !== member.role).map((role) => ({
-        text: role.charAt(0).toUpperCase() + role.slice(1),
+        text: memberRoleDisplayLabel(role),
         onPress: async () => {
           try {
             setUpdatingMemberId(member.id);
@@ -835,10 +850,13 @@ export default function HouseholdScreen() {
                           key={r}
                           onPress={() => setInviteRole(r)}
                           style={[styles.roleChip, inviteRole === r && styles.roleChipActive]}>
-                          <Text style={[styles.roleChipText, inviteRole === r && styles.roleChipTextActive]}>{r}</Text>
+                          <Text style={[styles.roleChipText, inviteRole === r && styles.roleChipTextActive]}>
+                            {memberRoleDisplayLabel(r)}
+                          </Text>
                         </Pressable>
                       ))}
                     </View>
+                    <Text style={styles.hint}>{memberRoleSelectionDescription(inviteRole)}</Text>
                     <Pressable
                       onPress={() => void handleShareInviteLink()}
                       disabled={sharingInviteLink}
@@ -864,7 +882,7 @@ export default function HouseholdScreen() {
                     {isHouseholdOwner ? (
                       <Pressable onPress={() => promptRoleChange(m)} disabled={busy} style={styles.roleBadge}>
                         <Text style={styles.roleBadgeText}>
-                          {m.role}
+                          {memberRoleDisplayLabel(m.role)}
                           {rel}
                         </Text>
                         <MaterialIcons name="edit" size={14} color={theme.brand} />
@@ -872,7 +890,7 @@ export default function HouseholdScreen() {
                     ) : (
                       <View style={styles.roleBadge}>
                         <Text style={styles.roleBadgeText}>
-                          {m.role}
+                          {memberRoleDisplayLabel(m.role)}
                           {rel}
                         </Text>
                       </View>
@@ -1051,10 +1069,13 @@ export default function HouseholdScreen() {
                     key={r}
                     onPress={() => setEditInvRole(r)}
                     style={[styles.roleChip, editInvRole === r && styles.roleChipActive]}>
-                    <Text style={[styles.roleChipText, editInvRole === r && styles.roleChipTextActive]}>{r}</Text>
+                    <Text style={[styles.roleChipText, editInvRole === r && styles.roleChipTextActive]}>
+                      {memberRoleDisplayLabel(r)}
+                    </Text>
                   </Pressable>
                 ))}
               </View>
+              <Text style={styles.hint}>{memberRoleSelectionDescription(editInvRole)}</Text>
             </ScrollView>
             <View style={styles.inviteEditFooter}>
               <Pressable

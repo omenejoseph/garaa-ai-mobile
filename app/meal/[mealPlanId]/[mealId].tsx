@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -31,6 +31,7 @@ import {
   type ShoppingItem,
 } from '@/src/services/shopping-items-api';
 import { getMealPlan, type MealRecord } from '@/src/services/meal-plans-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 function mealTypeLabel(t: string): string {
   return t.charAt(0).toUpperCase() + t.slice(1);
@@ -65,6 +66,12 @@ export default function MealDetailScreen() {
 
   const [detachingId, setDetachingId] = useState<string | null>(null);
 
+  const planIdRef = useRef(planId);
+  planIdRef.current = planId;
+  const mealIdRef = useRef(mid);
+  mealIdRef.current = mid;
+  const detailReq = useRequestGeneration();
+
   const refresh = useCallback(async () => {
     if (!planId || !mid) {
       setLoadError('Missing meal.');
@@ -72,10 +79,14 @@ export default function MealDetailScreen() {
       setMeal(null);
       return;
     }
+    const gen = detailReq.next();
     setIsLoading(true);
-    setLoadError(null);
+    if (detailReq.isCurrent(gen)) {
+      setLoadError(null);
+    }
     try {
       const plan = await getMealPlan(planId);
+      if (!detailReq.isCurrent(gen) || planIdRef.current !== planId || mealIdRef.current !== mid) return;
       const m = plan.meals.find((x) => x.id === mid) ?? null;
       setMeal(m);
       setPlanLabel(plan.name.trim() ? plan.name.trim() : '');
@@ -85,15 +96,19 @@ export default function MealDetailScreen() {
         return;
       }
       const linked = await listMealShoppingItems(mid);
+      if (!detailReq.isCurrent(gen) || planIdRef.current !== planId || mealIdRef.current !== mid) return;
       setLinkedItems(linked);
     } catch (e) {
+      if (!detailReq.isCurrent(gen) || planIdRef.current !== planId || mealIdRef.current !== mid) return;
       setMeal(null);
       setLinkedItems([]);
       setLoadError(e instanceof Error ? e.message : 'Could not load meal.');
     } finally {
-      setIsLoading(false);
+      if (detailReq.isCurrent(gen) && planIdRef.current === planId && mealIdRef.current === mid) {
+        setIsLoading(false);
+      }
     }
-  }, [planId, mid]);
+  }, [planId, mid, detailReq]);
 
   useFocusEffect(
     useCallback(() => {

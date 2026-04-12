@@ -102,6 +102,10 @@ function resourceTypeInferredFromNotificationType(kind: string): string | null {
     case 'connection_request':
     case 'connection_accepted':
       return 'connection';
+    case 'connection_invite':
+    case 'connection_invite_link':
+    case 'household_connection_invite':
+      return 'connection_invite';
     case 'household_invitation':
       return 'invitation';
     case 'morning_summary':
@@ -130,6 +134,12 @@ function pathForInvitationPayload(flat: Record<string, unknown>): string {
   const tok = invitationTokenFromFlat(flat);
   if (tok) return `/invitations/accept?token=${encodeURIComponent(tok)}`;
   return '/invitations';
+}
+
+function pathForConnectionInvitePayload(flat: Record<string, unknown>): string {
+  const tok = invitationTokenFromFlat(flat);
+  if (tok) return `/connections/accept?token=${encodeURIComponent(tok)}`;
+  return '/connections';
 }
 
 function pathForSummaryNotification(
@@ -230,6 +240,14 @@ export function resolvePathFromPushData(
 
   if (kind === 'household_invitation') {
     return pathForInvitationPayload(flat);
+  }
+
+  if (
+    kind === 'connection_invite' ||
+    kind === 'connection_invite_link' ||
+    kind === 'household_connection_invite'
+  ) {
+    return pathForConnectionInvitePayload(flat);
   }
 
   if (kind === 'appointment_reminder' && entityId) {

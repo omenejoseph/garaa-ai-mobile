@@ -28,6 +28,7 @@ import {
   type ShoppingItemCategory,
   type ShoppingItemStatus,
 } from '@/src/services/shopping-items-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 type StatusFilter = 'all' | ShoppingItemStatus;
 type CategoryFilter = 'all' | ShoppingItemCategory;
@@ -95,49 +96,68 @@ export default function ShoppingScreen() {
   const [togglingItemId, setTogglingItemId] = useState<string | null>(null);
   const [filtersModalVisible, setFiltersModalVisible] = useState(false);
 
+  const itemsReq = useRequestGeneration();
+
   const loadItems = useCallback(
     async (
       next: { status?: StatusFilter; category?: CategoryFilter; shop?: ShopFilter },
       opts?: { asRefresh?: boolean }
     ) => {
       const asRefresh = opts?.asRefresh ?? false;
+      const gen = itemsReq.next();
       const status = next.status ?? statusFilter;
       const category = next.category ?? categoryFilter;
       const shop = next.shop ?? shopFilter;
       try {
         if (asRefresh) setRefreshing(true);
         else setIsLoading(true);
-        setErrorMessage(null);
+        if (itemsReq.isCurrent(gen)) {
+          setErrorMessage(null);
+        }
         const data = await listShoppingItems({
           status: status === 'all' ? undefined : status,
           category: category === 'all' ? undefined : category,
           shopId: shop === 'all' ? undefined : shop,
         });
+        if (!itemsReq.isCurrent(gen)) return;
         setItems(data);
       } catch (error) {
+        if (!itemsReq.isCurrent(gen)) return;
         const message = error instanceof Error ? error.message : 'Failed to load shopping items.';
         setErrorMessage(message);
       } finally {
-        if (asRefresh) setRefreshing(false);
-        else setIsLoading(false);
+        if (itemsReq.isCurrent(gen)) {
+          if (asRefresh) setRefreshing(false);
+          else setIsLoading(false);
+        }
       }
     },
-    [categoryFilter, shopFilter, statusFilter]
+    [categoryFilter, shopFilter, statusFilter, itemsReq]
   );
 
+  const loadItemsRef = useRef(loadItems);
+  loadItemsRef.current = loadItems;
+
+  const shopsReq = useRequestGeneration();
+
   const refreshShopsCatalog = useCallback(async () => {
+    const gen = shopsReq.next();
     try {
-      setShopsCatalog(await listShops());
+      const rows = await listShops();
+      if (!shopsReq.isCurrent(gen)) return;
+      setShopsCatalog(rows);
     } catch {
-      setShopsCatalog([]);
+      if (shopsReq.isCurrent(gen)) {
+        setShopsCatalog([]);
+      }
     }
-  }, []);
+  }, [shopsReq]);
 
   useFocusEffect(
     useCallback(() => {
-      void loadItems({});
+      void loadItemsRef.current({});
       void refreshShopsCatalog();
-    }, [loadItems, refreshShopsCatalog])
+    }, [refreshShopsCatalog])
   );
 
   const shopNameById = useMemo(() => {
@@ -381,7 +401,7 @@ export default function ShoppingScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}

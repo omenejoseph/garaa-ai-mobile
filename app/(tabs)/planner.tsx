@@ -1,8 +1,9 @@
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useRouter } from 'expo-router';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Keyboard,
   Modal,
@@ -19,18 +20,23 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/src/auth/auth-context';
+import { AddCalendarModal } from '@/components/add-calendar-modal';
 import { AssigneePicker } from '@/src/components/AssigneePicker';
+import { CreateTaskFormModal, type CreateTaskFormSubmitPayload } from '@/src/components/CreateTaskFormModal';
+import { ConnectionSearchFlatList } from '@/src/components/ConnectionSearchFlatList';
 import { PerAppointmentReminderEditor } from '@/src/components/PerAppointmentReminderEditor';
 import { RecurrenceIntervalEditor } from '@/src/components/RecurrenceIntervalEditor';
 import { useAppTheme } from '@/src/design-system/theme';
 import { spacing } from '@/src/design-system/tokens';
+import { ApiError } from '@/src/services/api';
+import { listCalendarSubscriptions, syncCalendarSubscription } from '@/src/services/calendar-subscriptions-api';
 import {
+  cancelAppointment,
   createAppointment,
   deleteAppointment,
-  updateAppointment,
   type AppointmentRecord,
 } from '@/src/services/appointments-api';
-import { listConnections, type HouseholdConnectionRecord } from '@/src/services/connections-api';
+import type { HouseholdConnectionRecord } from '@/src/services/connections-api';
 import { listHouseholdMembers, type MemberOption } from '@/src/services/members-api';
 import { listUserAppointments } from '@/src/services/user-appointments-api';
 import {
@@ -38,13 +44,15 @@ import {
   reminderRowsToSortedMinutesForAppointment,
   type ReminderIntervalRow,
 } from '@/src/services/notification-reminder-utils';
-import { useSubscription } from '@/src/subscription/subscription-context';
+import { completeTask, createQuickTask, listTasks, type TaskRecord } from '@/src/services/tasks-api';
 import {
   formatRecurrenceDays,
   parseRecurrenceInterval,
   type RecurrenceIntervalUnit,
   type RecurrenceScope,
 } from '@/src/utils/recurrence';
+import { useSubscription } from '@/src/subscription/subscription-context';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 type DueFilter = 'all' | 'today' | 'tomorrow' | 'week' | 'month' | 'past';
 
@@ -81,18 +89,65 @@ function getDefaultStartDate(): Date {
   return next;
 }
 
+/** When `endsAt` is missing, treat event as this long after start for “happening now”. */
+const DEFAULT_ACTIVE_END_OFFSET_MS = 60 * 60 * 1000;
+
+function appointmentEndDate(a: AppointmentRecord): Date {
+  const start = new Date(a.startsAt);
+  if (Number.isNaN(start.getTime())) return start;
+  if (a.endsAt) {
+    const end = new Date(a.endsAt);
+    if (!Number.isNaN(end.getTime()) && end.getTime() > start.getTime()) return end;
+  }
+  return new Date(start.getTime() + DEFAULT_ACTIVE_END_OFFSET_MS);
+}
+
+function isAppointmentActiveNow(a: AppointmentRecord, now: Date): boolean {
+  if (a.status === 'cancelled') return false;
+  const start = new Date(a.startsAt);
+  if (Number.isNaN(start.getTime())) return false;
+  const end = appointmentEndDate(a);
+  const t = now.getTime();
+  return t >= start.getTime() && t <= end.getTime();
+}
+
+function labelForPlannerDay(date: Date): string {
+  const today = startOfToday();
+  const tomorrow = new Date(today);
+  tomorrow.setDate(today.getDate() + 1);
+  const dayAfterTomorrow = new Date(tomorrow);
+  dayAfterTomorrow.setDate(tomorrow.getDate() + 1);
+  let label = date.toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+  if (date >= today && date < tomorrow) label = 'Today';
+  if (date >= tomorrow && date < dayAfterTomorrow) label = 'Tomorrow';
+  return label;
+}
+
+type TimelineDayItem =
+  | { kind: 'appointment'; event: AppointmentRecord }
+  | { kind: 'task'; task: TaskRecord };
+
 export default function PlannerScreen() {
   const theme = useAppTheme();
   const styles = makeStyles(theme);
   const router = useRouter();
-  const { isSubscribed } = useSubscription();
   const { householdId, user } = useAuth();
+  const { isSubscribed, backendLoaded } = useSubscription();
   const [appointments, setAppointments] = useState<AppointmentRecord[]>([]);
   const [dueFilter, setDueFilter] = useState<DueFilter>('week');
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showCreateChooser, setShowCreateChooser] = useState(false);
+  const [syncAllCalendarsBusy, setSyncAllCalendarsBusy] = useState(false);
+  const [showAddIcsModal, setShowAddIcsModal] = useState(false);
+  const [showAddTaskModal, setShowAddTaskModal] = useState(false);
+  const [isCreatingTask, setIsCreatingTask] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [titleInput, setTitleInput] = useState('');
   const [locationInput, setLocationInput] = useState('');
@@ -101,88 +156,151 @@ export default function PlannerScreen() {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [deletingAppointmentId, setDeletingAppointmentId] = useState<string | null>(null);
+  const [cancellingAppointmentId, setCancellingAppointmentId] = useState<string | null>(null);
   const [assigneeMembershipId, setAssigneeMembershipId] = useState<string | null>(null);
   const [shareWithHousehold, setShareWithHousehold] = useState(false);
   const [shareWithAllConnections, setShareWithAllConnections] = useState(false);
   const [shareConnectionIds, setShareConnectionIds] = useState<string[]>([]);
-  const [acceptedConnections, setAcceptedConnections] = useState<HouseholdConnectionRecord[]>([]);
   const [members, setMembers] = useState<MemberOption[]>([]);
   const [isLoadingMembers, setIsLoadingMembers] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [editingAppointmentId, setEditingAppointmentId] = useState<string | null>(null);
-  const [editTitleInput, setEditTitleInput] = useState('');
-  const [editLocationInput, setEditLocationInput] = useState('');
-  const [editNotesInput, setEditNotesInput] = useState('');
-  const [editStartsAt, setEditStartsAt] = useState<Date>(getDefaultStartDate());
-  const [editShowDatePicker, setEditShowDatePicker] = useState(false);
-  const [editShowTimePicker, setEditShowTimePicker] = useState(false);
-  const [editAssigneeMembershipId, setEditAssigneeMembershipId] = useState<string | null>(null);
-  const [editShareWithHousehold, setEditShareWithHousehold] = useState(false);
-  const [editShareWithAllConnections, setEditShareWithAllConnections] = useState(false);
-  const [editShareConnectionIds, setEditShareConnectionIds] = useState<string[]>([]);
-  const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [appointmentRepeats, setAppointmentRepeats] = useState(false);
   const [appointmentRecurrenceCountInput, setAppointmentRecurrenceCountInput] = useState('1');
   const [appointmentRecurrenceUnit, setAppointmentRecurrenceUnit] = useState<RecurrenceIntervalUnit>('weeks');
-  const [editUpdateScope, setEditUpdateScope] = useState<RecurrenceScope>('this');
-  const [editSeriesIsRecurring, setEditSeriesIsRecurring] = useState(false);
   const [createReminderCustom, setCreateReminderCustom] = useState(false);
   const [createReminderRows, setCreateReminderRows] = useState<ReminderIntervalRow[]>(() => [
     { id: newReminderRowId(), amount: '15', unit: 'minutes' },
   ]);
-  const [editSeriesRecurrenceDays, setEditSeriesRecurrenceDays] = useState<number | null>(null);
-  /** Imported ICS rows: API ignores starts_at / ends_at on update. */
-  const [editTimeReadOnly, setEditTimeReadOnly] = useState(false);
   const [plannerView, setPlannerView] = useState<'list' | 'calendar'>('list');
   const [calendarMonth, setCalendarMonth] = useState<Date>(() => startOfMonth(startOfToday()));
   const [selectedDayKey, setSelectedDayKey] = useState<string>(() => localYmd(startOfToday()));
   const [calendarMonthAppointments, setCalendarMonthAppointments] = useState<AppointmentRecord[]>([]);
+  /** Tasks with a due date in the visible calendar month (pending / in progress). */
+  const [calendarMonthTasks, setCalendarMonthTasks] = useState<TaskRecord[]>([]);
   const [calendarLoading, setCalendarLoading] = useState(false);
+  /** Pending / in-progress tasks for list + filters (loaded with appointments). */
+  const [timelineTasks, setTimelineTasks] = useState<TaskRecord[]>([]);
+  const [completingPlannerTaskId, setCompletingPlannerTaskId] = useState<string | null>(null);
+  const [plannerNow, setPlannerNow] = useState(() => new Date());
+  /** Drop stale month responses if the user switches months quickly. */
+  const calendarMonthRequestGen = useRef(0);
+  const calendarMonthInflightRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+  const listReq = useRequestGeneration();
+  const modalMembersReq = useRequestGeneration();
+  const householdIdRef = useRef(householdId);
+  householdIdRef.current = householdId ?? null;
+
+  useEffect(() => {
+    const t = setInterval(() => setPlannerNow(new Date()), 60_000);
+    return () => clearInterval(t);
+  }, []);
 
   const loadAppointments = useCallback(async (opts?: { asRefresh?: boolean }) => {
     const asRefresh = opts?.asRefresh ?? false;
+    const gen = listReq.next();
     try {
       if (asRefresh) setRefreshing(true);
       else setIsLoading(true);
-      setErrorMessage(null);
-      const list = await listUserAppointments({ perPage: 500 });
+      if (listReq.isCurrent(gen)) {
+        setErrorMessage(null);
+      }
+      const [list, taskList] = await Promise.all([
+        listUserAppointments({ perPage: 500 }),
+        listTasks({ perPage: 500 }).catch(() => [] as TaskRecord[]),
+      ]);
+      if (!listReq.isCurrent(gen)) return;
       setAppointments(list);
+      setTimelineTasks(taskList.filter((t) => t.status === 'pending' || t.status === 'in_progress'));
     } catch (error) {
+      if (!listReq.isCurrent(gen)) return;
       const message = error instanceof Error ? error.message : 'Failed to load appointments.';
       setErrorMessage(message);
     } finally {
-      if (asRefresh) setRefreshing(false);
-      else setIsLoading(false);
+      if (listReq.isCurrent(gen)) {
+        if (asRefresh) setRefreshing(false);
+        setIsLoading(false);
+      }
     }
-  }, []);
+  }, [listReq]);
 
   const loadCalendarMonth = useCallback(async (month: Date, opts?: { quiet?: boolean }) => {
     const y = month.getFullYear();
     const m = month.getMonth();
+    const key = `${y}-${m}`;
+    const existing = calendarMonthInflightRef.current;
+    if (existing?.key === key) {
+      return existing.promise;
+    }
+
     const from = new Date(y, m, 1, 0, 0, 0, 0);
     const to = new Date(y, m + 1, 0, 23, 59, 59, 999);
     const quiet = opts?.quiet ?? false;
-    try {
-      if (!quiet) setCalendarLoading(true);
-      setErrorMessage(null);
-      const list = await listUserAppointments({
-        from: from.toISOString(),
-        to: to.toISOString(),
-        perPage: 500,
-      });
-      setCalendarMonthAppointments(list);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to load appointments for this month.';
-      setErrorMessage(message);
-      setCalendarMonthAppointments([]);
-    } finally {
-      if (!quiet) setCalendarLoading(false);
-    }
+    const gen = ++calendarMonthRequestGen.current;
+
+    const work = (async () => {
+      try {
+        if (!quiet) setCalendarLoading(true);
+        if (gen === calendarMonthRequestGen.current) {
+          setErrorMessage(null);
+        }
+        const fromIso = from.toISOString();
+        const toIso = to.toISOString();
+        const [list, taskList] = await Promise.all([
+          listUserAppointments({
+            from: fromIso,
+            to: toIso,
+            perPage: 500,
+          }),
+          listTasks({
+            dueFrom: fromIso,
+            dueTo: toIso,
+            perPage: 500,
+          }).catch(() => [] as TaskRecord[]),
+        ]);
+        if (gen !== calendarMonthRequestGen.current) return;
+        setCalendarMonthAppointments(list);
+        setCalendarMonthTasks(
+          taskList.filter((t) => t.status === 'pending' || t.status === 'in_progress')
+        );
+      } catch (error) {
+        if (gen !== calendarMonthRequestGen.current) return;
+        const message = error instanceof Error ? error.message : 'Failed to load appointments for this month.';
+        setErrorMessage(message);
+        setCalendarMonthAppointments([]);
+        setCalendarMonthTasks([]);
+      } finally {
+        if (gen === calendarMonthRequestGen.current && !quiet) {
+          setCalendarLoading(false);
+        }
+      }
+    })();
+
+    calendarMonthInflightRef.current = { key, promise: work };
+    void work.finally(() => {
+      if (calendarMonthInflightRef.current?.promise === work) {
+        calendarMonthInflightRef.current = null;
+      }
+    });
+    return work;
   }, []);
 
-  useEffect(() => {
-    void loadAppointments();
-  }, [loadAppointments]);
+  const loadAppointmentsRef = useRef(loadAppointments);
+  loadAppointmentsRef.current = loadAppointments;
+  const loadCalendarMonthRef = useRef(loadCalendarMonth);
+  loadCalendarMonthRef.current = loadCalendarMonth;
+  const plannerViewRef = useRef(plannerView);
+  plannerViewRef.current = plannerView;
+  const calendarMonthRef = useRef(calendarMonth);
+  calendarMonthRef.current = calendarMonth;
+
+  useFocusEffect(
+    useCallback(() => {
+      setPlannerNow(new Date());
+      void loadAppointmentsRef.current({ asRefresh: true });
+      if (plannerViewRef.current === 'calendar') {
+        void loadCalendarMonthRef.current(calendarMonthRef.current, { quiet: true });
+      }
+    }, [])
+  );
 
   useEffect(() => {
     if (plannerView !== 'calendar') return;
@@ -207,35 +325,120 @@ export default function PlannerScreen() {
 
   const loadMembersForModal = useCallback(async () => {
     if (!householdId) return;
+    const targetHid = householdId;
+    const gen = modalMembersReq.next();
     try {
       setIsLoadingMembers(true);
-      setMembers(await listHouseholdMembers(householdId));
-      try {
-        const { connections } = await listConnections(householdId, { perPage: 100 });
-        setAcceptedConnections(connections.filter((c) => c.status === 'accepted'));
-      } catch {
-        setAcceptedConnections([]);
-      }
+      const mem = await listHouseholdMembers(targetHid);
+      if (!modalMembersReq.isCurrent(gen) || householdIdRef.current !== targetHid) return;
+      setMembers(mem);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to load members.';
-      Alert.alert('Members', message);
+      if (modalMembersReq.isCurrent(gen) && householdIdRef.current === targetHid) {
+        const message = error instanceof Error ? error.message : 'Failed to load members.';
+        Alert.alert('Members', message);
+      }
     } finally {
-      setIsLoadingMembers(false);
+      if (modalMembersReq.isCurrent(gen) && householdIdRef.current === targetHid) {
+        setIsLoadingMembers(false);
+      }
     }
-  }, [householdId]);
+  }, [householdId, modalMembersReq]);
 
-  function toggleShareConnectionId(id: string, forEdit: boolean) {
-    if (forEdit) {
-      setEditShareConnectionIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-    } else {
-      setShareConnectionIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  function openPlannerAddIcsModal() {
+    if (backendLoaded && !isSubscribed) {
+      Alert.alert(
+        'Garaa+',
+        'Calendar settings are included with Garaa+. Subscribe to add calendars for your household.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          {
+            text: 'View plans',
+            onPress: () => router.push({ pathname: '/subscribe', params: { feature: 'calendar-settings' } }),
+          },
+        ]
+      );
+      return;
+    }
+    setShowAddIcsModal(true);
+  }
+
+  function confirmRefreshAllConnectedCalendars() {
+    if (backendLoaded && !isSubscribed) {
+      Alert.alert(
+        'Garaa+',
+        'Calendar settings are included with Garaa+. Subscribe to unlock it for your household.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          {
+            text: 'View plans',
+            onPress: () => router.push({ pathname: '/subscribe', params: { feature: 'calendar-settings' } }),
+          },
+        ]
+      );
+      return;
+    }
+    Alert.alert(
+      'Refresh all calendars?',
+      'This queues a fresh sync for every connected ICS feed (for example Google Calendar or other links you added). It does not open calendar settings.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Refresh', onPress: () => void performRefreshAllConnectedCalendars() },
+      ]
+    );
+  }
+
+  async function performRefreshAllConnectedCalendars() {
+    if (syncAllCalendarsBusy) return;
+    try {
+      setSyncAllCalendarsBusy(true);
+      const subs = await listCalendarSubscriptions();
+      const active = subs.filter((s) => s.isActive);
+      if (active.length === 0) {
+        Alert.alert(
+          'No connected calendars',
+          'Add a calendar with the + button → Add calendar, or open Calendar settings from the menu.'
+        );
+        return;
+      }
+      const failed: string[] = [];
+      for (const s of active) {
+        try {
+          await syncCalendarSubscription(s.id);
+        } catch {
+          failed.push(s.name);
+        }
+      }
+      setPlannerNow(new Date());
+      await loadAppointments({ asRefresh: true });
+      if (plannerView === 'calendar') {
+        await loadCalendarMonth(calendarMonth, { quiet: true });
+      }
+      if (failed.length > 0) {
+        Alert.alert(
+          'Partial refresh',
+          `Some feeds could not be queued: ${failed.join(', ')}. Others were refreshed.`
+        );
+      } else {
+        Alert.alert(
+          'Refresh queued',
+          `Sync jobs were queued for ${active.length} calendar${active.length === 1 ? '' : 's'}. Events update shortly.`
+        );
+      }
+    } catch (e) {
+      Alert.alert('Refresh', e instanceof Error ? e.message : 'Could not refresh calendars.');
+    } finally {
+      setSyncAllCalendarsBusy(false);
     }
   }
 
+  function toggleShareConnectionId(id: string) {
+    setShareConnectionIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
   useEffect(() => {
-    if ((!showAddModal && !showEditModal) || !householdId) return;
+    if ((!showAddModal && !showAddTaskModal) || !householdId) return;
     void loadMembersForModal();
-  }, [showAddModal, showEditModal, householdId, loadMembersForModal]);
+  }, [showAddModal, showAddTaskModal, householdId, loadMembersForModal]);
 
   const filteredAppointments = useMemo(() => {
     const today = startOfToday();
@@ -261,42 +464,87 @@ export default function PlannerScreen() {
     });
   }, [appointments, dueFilter]);
 
-  const groupedByDay = useMemo(() => {
-    const groups = new Map<string, { label: string; sort: number; items: AppointmentRecord[] }>();
+  const filteredTasks = useMemo(() => {
+    const today = startOfToday();
+    const tomorrow = new Date(today);
+    tomorrow.setDate(today.getDate() + 1);
+    const dayAfterTomorrow = new Date(tomorrow);
+    dayAfterTomorrow.setDate(tomorrow.getDate() + 1);
+    const weekEnd = new Date(today);
+    weekEnd.setDate(today.getDate() + 7);
+    const monthEnd = new Date(today);
+    monthEnd.setDate(today.getDate() + 30);
 
-    filteredAppointments.forEach((item) => {
-      const date = new Date(item.startsAt);
+    return timelineTasks.filter((item) => {
+      if (!item.dueAt?.trim()) return false;
+      const date = new Date(item.dueAt);
+      if (Number.isNaN(date.getTime())) return false;
+      if (dueFilter === 'all') return true;
+      if (dueFilter === 'today') return date >= today && date < tomorrow;
+      if (dueFilter === 'tomorrow') return date >= tomorrow && date < dayAfterTomorrow;
+      if (dueFilter === 'week') return date >= today && date < weekEnd;
+      if (dueFilter === 'month') return date >= today && date < monthEnd;
+      if (dueFilter === 'past') return date < today;
+      return true;
+    });
+  }, [timelineTasks, dueFilter]);
+
+  const groupedTimelineByDay = useMemo(() => {
+    const groups = new Map<string, { label: string; sort: number; items: TimelineDayItem[] }>();
+
+    const push = (date: Date, row: TimelineDayItem) => {
       if (Number.isNaN(date.getTime())) return;
-
-      const key = date.toISOString().slice(0, 10);
-      const today = startOfToday();
-      const tomorrow = new Date(today);
-      tomorrow.setDate(today.getDate() + 1);
-      const dayAfterTomorrow = new Date(tomorrow);
-      dayAfterTomorrow.setDate(tomorrow.getDate() + 1);
-
-      let label = date.toLocaleDateString(undefined, {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-      });
-      if (date >= today && date < tomorrow) label = 'Today';
-      if (date >= tomorrow && date < dayAfterTomorrow) label = 'Tomorrow';
-
+      const key = localYmd(date);
+      const label = labelForPlannerDay(date);
+      const sort = parseLocalYmd(key).getTime();
       const existing = groups.get(key);
       if (existing) {
-        existing.items.push(item);
+        existing.items.push(row);
       } else {
-        groups.set(key, {
-          label,
-          sort: date.getTime(),
-          items: [item],
-        });
+        groups.set(key, { label, sort, items: [row] });
       }
-    });
+    };
+
+    for (const item of filteredAppointments) {
+      push(new Date(item.startsAt), { kind: 'appointment', event: item });
+    }
+    for (const task of filteredTasks) {
+      push(new Date(task.dueAt!), { kind: 'task', task });
+    }
+
+    for (const g of groups.values()) {
+      g.items.sort((a, b) => {
+        const ta =
+          a.kind === 'appointment' ? new Date(a.event.startsAt).getTime() : new Date(a.task.dueAt!).getTime();
+        const tb =
+          b.kind === 'appointment' ? new Date(b.event.startsAt).getTime() : new Date(b.task.dueAt!).getTime();
+        return ta - tb;
+      });
+    }
 
     return Array.from(groups.values()).sort((a, b) => a.sort - b.sort);
-  }, [filteredAppointments]);
+  }, [filteredAppointments, filteredTasks]);
+
+  const happeningNowAppointments = useMemo(() => {
+    return appointments.filter((a) => isAppointmentActiveNow(a, plannerNow));
+  }, [appointments, plannerNow]);
+
+  const happeningNowIdSet = useMemo(
+    () => new Set(happeningNowAppointments.map((a) => a.id)),
+    [happeningNowAppointments]
+  );
+
+  const groupedByDayForList = useMemo(() => {
+    return groupedTimelineByDay
+      .map((g) => ({
+        ...g,
+        items: g.items.filter((row) => {
+          if (row.kind === 'task') return true;
+          return !happeningNowIdSet.has(row.event.id);
+        }),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [groupedTimelineByDay, happeningNowIdSet]);
 
   const calendarMonthDayKeys = useMemo(() => {
     const set = new Set<string>();
@@ -305,8 +553,14 @@ export default function PlannerScreen() {
       if (Number.isNaN(date.getTime())) continue;
       set.add(localYmd(date));
     }
+    for (const t of calendarMonthTasks) {
+      if (!t.dueAt?.trim()) continue;
+      const date = new Date(t.dueAt);
+      if (Number.isNaN(date.getTime())) continue;
+      set.add(localYmd(date));
+    }
     return set;
-  }, [calendarMonthAppointments]);
+  }, [calendarMonthAppointments, calendarMonthTasks]);
 
   const appointmentsForSelectedCalendarDay = useMemo(() => {
     return calendarMonthAppointments
@@ -317,6 +571,21 @@ export default function PlannerScreen() {
       })
       .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
   }, [calendarMonthAppointments, selectedDayKey]);
+
+  const appointmentsForSelectedCalendarDayDisplay = useMemo(() => {
+    return appointmentsForSelectedCalendarDay.filter((a) => !happeningNowIdSet.has(a.id));
+  }, [appointmentsForSelectedCalendarDay, happeningNowIdSet]);
+
+  const tasksForSelectedCalendarDay = useMemo(() => {
+    return calendarMonthTasks
+      .filter((t) => {
+        if (!t.dueAt?.trim()) return false;
+        const date = new Date(t.dueAt);
+        if (Number.isNaN(date.getTime())) return false;
+        return localYmd(date) === selectedDayKey;
+      })
+      .sort((a, b) => new Date(a.dueAt!).getTime() - new Date(b.dueAt!).getTime());
+  }, [calendarMonthTasks, selectedDayKey]);
 
   const calendarCells = useMemo(() => {
     const y = calendarMonth.getFullYear();
@@ -413,8 +682,62 @@ export default function PlannerScreen() {
     }
   }
 
+  async function handleCreateTaskFromPlanner(payload: CreateTaskFormSubmitPayload) {
+    if (isCreatingTask) return;
+    try {
+      setIsCreatingTask(true);
+      await createQuickTask({
+        title: payload.title,
+        dueAt: payload.dueAt,
+        assignedToMembershipId: payload.assignedToMembershipId,
+        recurrenceDays: payload.recurrenceDays,
+        isPrivate: payload.isPrivate,
+      });
+      setShowAddTaskModal(false);
+      await loadAppointments();
+      void loadCalendarMonth(calendarMonth, { quiet: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to create task.';
+      Alert.alert('Unable to create task', message);
+    } finally {
+      setIsCreatingTask(false);
+    }
+  }
+
+  function handleCompletePlannerTask(task: TaskRecord) {
+    if (task.status === 'completed' || completingPlannerTaskId) return;
+
+    const completeMessage = task.isRecurring
+      ? `Mark "${task.title}" as completed? The next occurrence will appear with an updated due date.`
+      : `Mark "${task.title}" as completed?`;
+
+    Alert.alert('Complete task?', completeMessage, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Complete',
+        onPress: async () => {
+          try {
+            setCompletingPlannerTaskId(task.id);
+            await completeTask(task.id);
+            await loadAppointments();
+            void loadCalendarMonth(calendarMonth, { quiet: true });
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 409) {
+              Alert.alert('Complete task', 'This task is already completed.');
+            } else {
+              const message = error instanceof Error ? error.message : 'Failed to complete task.';
+              Alert.alert('Unable to complete task', message);
+            }
+          } finally {
+            setCompletingPlannerTaskId(null);
+          }
+        },
+      },
+    ]);
+  }
+
   function requestDeleteAppointment(item: AppointmentRecord) {
-    if (deletingAppointmentId) return;
+    if (deletingAppointmentId || cancellingAppointmentId) return;
     if (item.isFromConnection) {
       Alert.alert('Cannot delete', 'This appointment belongs to a connected household.');
       return;
@@ -437,14 +760,14 @@ export default function PlannerScreen() {
     };
 
     if (!item.isRecurring) {
-      Alert.alert('Delete appointment?', `Delete "${item.title}"? This cannot be undone.`, [
+      Alert.alert('Delete appointment?', `Permanently remove "${item.title}"? This cannot be undone.`, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: () => void runDelete() },
       ]);
       return;
     }
 
-    Alert.alert('Delete recurring appointment?', `Remove occurrences of "${item.title}".`, [
+    Alert.alert('Delete recurring appointment?', `Permanently remove occurrences of "${item.title}".`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'This occurrence only', style: 'destructive', onPress: () => void runDelete('this') },
       {
@@ -456,6 +779,87 @@ export default function PlannerScreen() {
             { text: 'Entire series', style: 'destructive', onPress: () => void runDelete('all') },
           ]),
       },
+    ]);
+  }
+
+  function requestCancelAppointment(item: AppointmentRecord) {
+    if (deletingAppointmentId || cancellingAppointmentId) return;
+    if (item.isFromConnection) {
+      Alert.alert('Cannot cancel', 'This appointment belongs to a connected household.');
+      return;
+    }
+    if (item.isExternal) {
+      Alert.alert(
+        'Cannot cancel',
+        'Events synced from an external calendar must be cancelled in the source calendar.'
+      );
+      return;
+    }
+    if (item.status === 'cancelled') {
+      Alert.alert('Already cancelled', 'This event is already marked as cancelled.');
+      return;
+    }
+
+    const runCancel = async (scope?: RecurrenceScope) => {
+      try {
+        setCancellingAppointmentId(item.id);
+        await cancelAppointment(item.id, scope, {
+          householdId: item.sourceHouseholdId ?? undefined,
+        });
+        await loadAppointments();
+        void loadCalendarMonth(calendarMonth, { quiet: true });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          Alert.alert(
+            'Cannot cancel',
+            'This event may be synced from another calendar or already cancelled.'
+          );
+        } else {
+          const message = error instanceof Error ? error.message : 'Failed to cancel appointment.';
+          Alert.alert('Unable to cancel', message);
+        }
+      } finally {
+        setCancellingAppointmentId(null);
+      }
+    };
+
+    if (!item.isRecurring) {
+      Alert.alert('Cancel this event?', `“${item.title}” will stay visible as cancelled.`, [
+        { text: 'No', style: 'cancel' },
+        { text: 'Cancel event', style: 'destructive', onPress: () => void runCancel() },
+      ]);
+      return;
+    }
+
+    Alert.alert('Cancel recurring event?', `Choose how to cancel occurrences of “${item.title}”.`, [
+      { text: 'Back', style: 'cancel' },
+      { text: 'This only', onPress: () => void runCancel('this') },
+      {
+        text: 'More…',
+        onPress: () =>
+          Alert.alert('Cancel more occurrences', undefined, [
+            { text: 'Back', style: 'cancel' },
+            { text: 'This & future', onPress: () => void runCancel('this_and_future') },
+            { text: 'Entire series', style: 'destructive', onPress: () => void runCancel('all') },
+          ]),
+      },
+    ]);
+  }
+
+  function promptAppointmentRemoval(item: AppointmentRecord) {
+    if (deletingAppointmentId || cancellingAppointmentId) return;
+    if (item.isFromConnection) {
+      Alert.alert('Read-only', 'Appointments from connections cannot be changed here.');
+      return;
+    }
+    if (item.status === 'cancelled') {
+      requestDeleteAppointment(item);
+      return;
+    }
+    Alert.alert(`“${item.title}”`, 'Cancel keeps it on your calendar as cancelled. Delete removes it permanently.', [
+      { text: 'Close', style: 'cancel' },
+      { text: 'Cancel event', onPress: () => requestCancelAppointment(item) },
+      { text: 'Delete permanently', style: 'destructive', onPress: () => requestDeleteAppointment(item) },
     ]);
   }
 
@@ -479,63 +883,22 @@ export default function PlannerScreen() {
       Alert.alert('Read-only', 'Appointments from connections cannot be edited here.');
       return;
     }
-    setEditTimeReadOnly(Boolean(event.isExternal));
-    setEditingAppointmentId(event.id);
-    setEditTitleInput(event.title);
-    setEditLocationInput(event.location?.trim() ?? '');
-    setEditNotesInput(event.notes?.trim() ?? '');
-    setEditStartsAt(new Date(event.startsAt));
-    setEditAssigneeMembershipId(event.assignedToMembershipId ?? null);
-    setEditShareWithHousehold(event.sharedWithHousehold);
-    setEditShareWithAllConnections(event.sharedWithAllConnections);
-    setEditShareConnectionIds([...event.sharedConnectionIds]);
-    setEditShowDatePicker(false);
-    setEditShowTimePicker(false);
-    setEditUpdateScope('this');
-    setEditSeriesIsRecurring(event.isRecurring);
-    setEditSeriesRecurrenceDays(event.recurrenceDays ?? null);
-    setShowEditModal(true);
-  }
-
-  async function handleSaveEditedAppointment() {
-    if (!editingAppointmentId || isSavingEdit) return;
-    const title = editTitleInput.trim();
-    if (!title) {
-      Alert.alert('Title required', 'Please enter an appointment title.');
+    if (event.status === 'cancelled') {
+      Alert.alert('Cancelled event', 'Open the appointment to view details. Editing is disabled for cancelled events.');
       return;
     }
-
-    try {
-      setIsSavingEdit(true);
-      await updateAppointment(editingAppointmentId, {
-        title,
-        location: editLocationInput.trim() || null,
-        notes: editNotesInput.trim() || null,
-        ...(editTimeReadOnly ? {} : { startsAt: editStartsAt.toISOString() }),
-        sharedWithHousehold: editShareWithHousehold,
-        sharedWithAllConnections: editShareWithAllConnections,
-        sharedWithConnectionIds: editShareWithAllConnections ? [] : editShareConnectionIds,
-        assignedToMembershipId: editAssigneeMembershipId,
-        ...(editSeriesIsRecurring ? { scope: editUpdateScope } : {}),
-      });
-      setShowEditModal(false);
-      setEditingAppointmentId(null);
-      await loadAppointments();
-      void loadCalendarMonth(calendarMonth, { quiet: true });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to update appointment.';
-      Alert.alert('Unable to save appointment', message);
-    } finally {
-      setIsSavingEdit(false);
-    }
+    router.push(`/appointments/${event.id}/edit`);
   }
 
-  function renderEventCard(event: AppointmentRecord) {
+  function renderEventCard(event: AppointmentRecord, opts?: { live?: boolean }) {
+    const live = opts?.live ?? false;
     const starts = new Date(event.startsAt);
     const timeText = starts.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     const periodText = starts.toLocaleTimeString(undefined, { hour: 'numeric' }).includes('PM') ? 'PM' : 'AM';
     const host = appointmentHostLabel(event);
     const recurrenceLabel = event.isRecurring ? formatRecurrenceDays(event.recurrenceDays) ?? 'Repeating' : null;
+    const isCancelled = event.status === 'cancelled';
+    const rowBusy = deletingAppointmentId === event.id || cancellingAppointmentId === event.id;
     const accentColor = event.type === 'holiday'
       ? '#FB7185'
       : event.isExternal
@@ -555,7 +918,7 @@ export default function PlannerScreen() {
             : 'Private';
 
     return (
-      <View style={styles.eventCard}>
+      <View style={[styles.eventCard, live && styles.eventCardLive, isCancelled && styles.eventCardCancelled]}>
         <View style={[styles.eventAccent, { backgroundColor: accentColor }]} />
         <Pressable
           onPress={() => openAppointmentDetail(event)}
@@ -563,20 +926,27 @@ export default function PlannerScreen() {
           accessibilityRole="button"
           accessibilityLabel={`View details: ${event.title}`}>
           <View style={styles.eventTitleRow}>
-            <Text numberOfLines={2} ellipsizeMode="tail" style={styles.eventTitle}>
+            <Text
+              numberOfLines={2}
+              ellipsizeMode="tail"
+              style={[styles.eventTitle, isCancelled && styles.eventTitleCancelled]}>
               {event.title}
             </Text>
-            <Text
-              style={[
-                styles.visibilityBadge,
-                event.type === 'holiday' || event.isExternal
-                  ? styles.visibilityHoliday
-                  : event.sharedWithHousehold
-                    ? styles.visibilityShared
-                    : styles.visibilityPrivate,
-              ]}>
-              {visibilityLabel}
-            </Text>
+            {isCancelled ? (
+              <Text style={styles.eventCancelledBadge}>Cancelled</Text>
+            ) : (
+              <Text
+                style={[
+                  styles.visibilityBadge,
+                  event.type === 'holiday' || event.isExternal
+                    ? styles.visibilityHoliday
+                    : event.sharedWithHousehold
+                      ? styles.visibilityShared
+                      : styles.visibilityPrivate,
+                ]}>
+                {visibilityLabel}
+              </Text>
+            )}
           </View>
           {host ? (
             <Text numberOfLines={1} ellipsizeMode="tail" style={styles.eventOwner}>
@@ -604,16 +974,20 @@ export default function PlannerScreen() {
           <View style={styles.eventActions}>
             {!event.isFromConnection ? (
               <Fragment>
-                <Pressable hitSlop={8} onPress={() => openEditAppointment(event)} style={styles.iconAction}>
+                <Pressable
+                  hitSlop={8}
+                  onPress={() => openEditAppointment(event)}
+                  disabled={isCancelled}
+                  style={[styles.iconAction, isCancelled && styles.iconActionDisabled]}>
                   <MaterialIcons name="edit" size={16} color="#9FB0D6" />
                 </Pressable>
                 <Pressable
                   hitSlop={8}
-                  onPress={() => requestDeleteAppointment(event)}
-                  disabled={deletingAppointmentId === event.id}
+                  onPress={() => promptAppointmentRemoval(event)}
+                  disabled={rowBusy}
                   style={styles.iconAction}>
                   <MaterialIcons
-                    name={deletingAppointmentId === event.id ? 'hourglass-empty' : 'delete-outline'}
+                    name={rowBusy ? 'hourglass-empty' : 'remove-circle-outline'}
                     size={16}
                     color="#F87171"
                   />
@@ -626,8 +1000,77 @@ export default function PlannerScreen() {
     );
   }
 
+  function renderPlannerTaskRow(task: TaskRecord, variant: 'timeline' | 'calendar') {
+    const due = task.dueAt ? new Date(task.dueAt) : null;
+    const dueLabel =
+      due && !Number.isNaN(due.getTime())
+        ? due.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+        : null;
+    const busy = completingPlannerTaskId === task.id;
+    const statusLine =
+      variant === 'timeline'
+        ? `Task · ${task.status === 'in_progress' ? 'In progress' : 'Pending'}${dueLabel ? ` · ${dueLabel}` : ''}`
+        : `${task.status === 'in_progress' ? 'In progress' : 'Pending'}${dueLabel ? ` · ${dueLabel}` : ''}`;
+
+    return (
+      <View style={styles.taskCalRow}>
+        <Pressable
+          onPress={() => handleCompletePlannerTask(task)}
+          style={styles.taskCalCheck}
+          disabled={task.status === 'completed'}
+          accessibilityRole="button"
+          accessibilityLabel={
+            task.status === 'completed'
+              ? 'Task completed'
+              : task.status === 'in_progress'
+                ? 'Mark in-progress task complete'
+                : 'Mark task complete'
+          }>
+          <MaterialIcons
+            color={
+              task.status === 'completed'
+                ? theme.success
+                : busy
+                  ? theme.textSecondary
+                  : task.status === 'in_progress'
+                    ? '#34D399'
+                    : theme.brand
+            }
+            name={
+              task.status === 'completed'
+                ? 'check-box'
+                : busy
+                  ? 'hourglass-empty'
+                  : task.status === 'in_progress'
+                    ? 'indeterminate-check-box'
+                    : 'check-box-outline-blank'
+            }
+            size={20}
+          />
+        </Pressable>
+        <Pressable
+          onPress={() => router.push(`/task/${task.id}`)}
+          style={styles.taskCalMain}
+          accessibilityRole="button"
+          accessibilityLabel={`View task: ${task.title}`}>
+          <View style={styles.taskCalText}>
+            <Text style={styles.taskCalTitle} numberOfLines={2}>
+              {task.title}
+            </Text>
+            <Text style={styles.taskCalMeta}>{statusLine}</Text>
+          </View>
+          <MaterialIcons name="chevron-right" size={22} color="#64748B" />
+        </Pressable>
+      </View>
+    );
+  }
+
+  function renderTimelineTaskRow(task: TaskRecord) {
+    return renderPlannerTaskRow(task, 'timeline');
+  }
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
@@ -635,6 +1078,7 @@ export default function PlannerScreen() {
           <RefreshControl
             refreshing={refreshing || (plannerView === 'calendar' && calendarLoading)}
             onRefresh={() => {
+              setPlannerNow(new Date());
               if (plannerView === 'calendar') {
                 void loadCalendarMonth(calendarMonth);
               } else {
@@ -649,28 +1093,19 @@ export default function PlannerScreen() {
           <View style={styles.headerTopRow}>
             <View style={styles.headerTitleCol}>
               <Text style={styles.title}>Calendar</Text>
-              <Text style={styles.subtitle}>Appointments</Text>
             </View>
             <Pressable
-              onPress={() => {
-                if (!isSubscribed) {
-                  Alert.alert(
-                    'Garaa+',
-                    'Calendar sync is included with Garaa+. Subscribe to unlock it for your household.',
-                    [
-                      { text: 'Not now', style: 'cancel' },
-                      { text: 'View plans', onPress: () => router.push('/subscribe') },
-                    ]
-                  );
-                  return;
-                }
-                router.push('/calendar-settings');
-              }}
+              onPress={confirmRefreshAllConnectedCalendars}
+              disabled={syncAllCalendarsBusy}
               hitSlop={10}
               accessibilityRole="button"
-              accessibilityLabel="Calendar subscriptions, holidays, and export"
+              accessibilityLabel="Refresh all connected calendar feeds"
               style={styles.plannerSettingsBtn}>
-              <MaterialIcons name="sync" size={22} color="#FCD34D" />
+              {syncAllCalendarsBusy ? (
+                <ActivityIndicator color="#FCD34D" size="small" />
+              ) : (
+                <MaterialIcons name="sync" size={22} color="#FCD34D" />
+              )}
             </Pressable>
             <View style={styles.viewToggle}>
               <Pressable
@@ -701,20 +1136,10 @@ export default function PlannerScreen() {
           <View style={styles.headerAddRow}>
             <Pressable
               style={styles.addButton}
-              onPress={() => {
-                setAssigneeMembershipId(null);
-                setShareWithHousehold(false);
-                setShareWithAllConnections(false);
-                setShareConnectionIds([]);
-                setAppointmentRepeats(false);
-                setAppointmentRecurrenceCountInput('1');
-                setAppointmentRecurrenceUnit('weeks');
-                setCreateReminderCustom(false);
-                setCreateReminderRows([{ id: newReminderRowId(), amount: '15', unit: 'minutes' }]);
-                setShowAddModal(true);
-              }}>
-              <MaterialIcons name="add" size={16} color="#151B2E" />
-              <Text style={styles.addButtonText}>Appointment</Text>
+              onPress={() => setShowCreateChooser(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Add appointment or task">
+              <MaterialIcons name="add" size={24} color="#151B2E" />
             </Pressable>
           </View>
         </View>
@@ -741,17 +1166,33 @@ export default function PlannerScreen() {
 
         {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
         {isLoading ? <Text style={styles.metaText}>Loading appointments...</Text> : null}
-        {plannerView === 'list' && !isLoading && groupedByDay.length === 0 ? (
-          <Text style={styles.metaText}>No appointments for this filter.</Text>
+        {plannerView === 'list' && !isLoading && groupedByDayForList.length === 0 && happeningNowAppointments.length === 0 ? (
+          <Text style={styles.metaText}>No appointments or tasks for this filter.</Text>
+        ) : null}
+
+        {plannerView === 'list' && happeningNowAppointments.length > 0 ? (
+          <View style={styles.happeningNowSection}>
+            <View style={styles.happeningNowHeadingRow}>
+              <MaterialIcons name="fiber-manual-record" size={12} color="#34D399" />
+              <Text style={styles.happeningNowHeading}>Happening now</Text>
+            </View>
+            {happeningNowAppointments.map((event) => (
+              <Fragment key={event.id}>{renderEventCard(event, { live: true })}</Fragment>
+            ))}
+          </View>
         ) : null}
 
         {plannerView === 'list'
-          ? groupedByDay.map((group) => (
+          ? groupedByDayForList.map((group) => (
               <View key={String(group.sort)} style={styles.groupWrap}>
                 <Text style={styles.section}>{group.label}</Text>
-                {group.items.map((event) => (
-                  <Fragment key={event.id}>{renderEventCard(event)}</Fragment>
-                ))}
+                {group.items.map((row) =>
+                  row.kind === 'appointment' ? (
+                    <Fragment key={row.event.id}>{renderEventCard(row.event)}</Fragment>
+                  ) : (
+                    <Fragment key={`task-${row.task.id}`}>{renderTimelineTaskRow(row.task)}</Fragment>
+                  )
+                )}
               </View>
             ))
           : null}
@@ -795,8 +1236,8 @@ export default function PlannerScreen() {
                       accessibilityState={{ selected: selectedDayKey === cell.key }}
                       accessibilityHint={
                         calendarMonthDayKeys.has(cell.key)
-                          ? 'Appointments scheduled this day'
-                          : 'No appointments this day'
+                          ? 'Events or tasks due this day'
+                          : 'Nothing scheduled this day'
                       }
                       accessibilityLabel={`Day ${cell.day}`}>
                       <Text style={styles.calDayNum}>{cell.day}</Text>
@@ -807,6 +1248,18 @@ export default function PlannerScreen() {
               </View>
             </View>
 
+            {happeningNowAppointments.length > 0 ? (
+              <View style={styles.happeningNowSection}>
+                <View style={styles.happeningNowHeadingRow}>
+                  <MaterialIcons name="fiber-manual-record" size={12} color="#34D399" />
+                  <Text style={styles.happeningNowHeading}>Happening now</Text>
+                </View>
+                {happeningNowAppointments.map((event) => (
+                  <Fragment key={event.id}>{renderEventCard(event, { live: true })}</Fragment>
+                ))}
+              </View>
+            ) : null}
+
             <Text style={styles.section}>
               {parseLocalYmd(selectedDayKey).toLocaleDateString(undefined, {
                 weekday: 'long',
@@ -814,24 +1267,124 @@ export default function PlannerScreen() {
                 day: 'numeric',
               })}
             </Text>
-            {!calendarLoading && appointmentsForSelectedCalendarDay.length === 0 ? (
-              <Text style={styles.metaText}>No appointments on this day.</Text>
+            {!calendarLoading &&
+            appointmentsForSelectedCalendarDayDisplay.length === 0 &&
+            tasksForSelectedCalendarDay.length === 0 &&
+            !(
+              appointmentsForSelectedCalendarDay.length > 0 &&
+              appointmentsForSelectedCalendarDayDisplay.length === 0
+            ) ? (
+              <Text style={styles.metaText}>No appointments or tasks due on this day.</Text>
+            ) : null}
+            {!calendarLoading &&
+            appointmentsForSelectedCalendarDay.length > 0 &&
+            appointmentsForSelectedCalendarDayDisplay.length === 0 ? (
+              <Text style={styles.metaText}>This day’s in-progress events are in Happening now above.</Text>
             ) : null}
             <View style={styles.calDayList}>
-              {appointmentsForSelectedCalendarDay.map((event) => (
+              {appointmentsForSelectedCalendarDayDisplay.map((event) => (
                 <Fragment key={event.id}>{renderEventCard(event)}</Fragment>
               ))}
             </View>
+            {tasksForSelectedCalendarDay.length > 0 ? (
+              <>
+                <Text style={[styles.section, styles.calTasksSectionTitle]}>Tasks due</Text>
+                <View style={styles.calDayList}>
+                  {tasksForSelectedCalendarDay.map((task) => (
+                    <Fragment key={task.id}>{renderPlannerTaskRow(task, 'calendar')}</Fragment>
+                  ))}
+                </View>
+              </>
+            ) : null}
           </>
         ) : null}
       </ScrollView>
 
+      <Modal animationType="fade" transparent visible={showCreateChooser} onRequestClose={() => setShowCreateChooser(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setShowCreateChooser(false)}>
+          <View style={[styles.modalCard, styles.createChooserCard]} onStartShouldSetResponder={() => true}>
+            <Text style={styles.modalTitle}>Create</Text>
+            <Pressable
+              style={styles.createChooserOption}
+              onPress={() => {
+                setShowCreateChooser(false);
+                setAssigneeMembershipId(null);
+                setShareWithHousehold(false);
+                setShareWithAllConnections(false);
+                setShareConnectionIds([]);
+                setAppointmentRepeats(false);
+                setAppointmentRecurrenceCountInput('1');
+                setAppointmentRecurrenceUnit('weeks');
+                setCreateReminderCustom(false);
+                setCreateReminderRows([{ id: newReminderRowId(), amount: '15', unit: 'minutes' }]);
+                setShowAddModal(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="New appointment">
+              <MaterialIcons name="event" size={22} color="#FCD34D" />
+              <Text style={styles.createChooserOptionText}>Appointment</Text>
+              <MaterialIcons name="chevron-right" size={22} color="#64748B" />
+            </Pressable>
+            <Pressable
+              style={styles.createChooserOption}
+              onPress={() => {
+                setShowCreateChooser(false);
+                setShowAddTaskModal(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="New task">
+              <MaterialIcons name="check-circle-outline" size={22} color="#38BDF8" />
+              <Text style={styles.createChooserOptionText}>Task</Text>
+              <MaterialIcons name="chevron-right" size={22} color="#64748B" />
+            </Pressable>
+            <Pressable
+              style={styles.createChooserOption}
+              onPress={() => {
+                setShowCreateChooser(false);
+                openPlannerAddIcsModal();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Add calendar">
+              <MaterialIcons name="calendar-month" size={22} color="#34D399" />
+              <Text style={styles.createChooserOptionText}>Add calendar</Text>
+              <MaterialIcons name="chevron-right" size={22} color="#64748B" />
+            </Pressable>
+            <Pressable onPress={() => setShowCreateChooser(false)} style={styles.createChooserCancel}>
+              <Text style={styles.createChooserCancelText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
+
+      <AddCalendarModal
+        visible={showAddIcsModal}
+        onRequestClose={() => setShowAddIcsModal(false)}
+        onSuccess={async () => {
+          await loadAppointments({ asRefresh: true });
+          if (plannerView === 'calendar') {
+            await loadCalendarMonth(calendarMonth, { quiet: true });
+          }
+        }}
+        sheetTopInset={spacing.xl + spacing.md}
+      />
+
+      <CreateTaskFormModal
+        visible={showAddTaskModal}
+        onRequestClose={() => setShowAddTaskModal(false)}
+        members={members}
+        isLoadingMembers={isLoadingMembers}
+        isSubmitting={isCreatingTask}
+        onSubmit={handleCreateTaskFromPlanner}
+      />
+
       <Modal animationType="fade" transparent visible={showAddModal} onRequestClose={() => setShowAddModal(false)}>
         <Pressable style={styles.modalBackdrop} onPress={Keyboard.dismiss}>
-          <Pressable style={styles.modalCard} onPress={Keyboard.dismiss}>
+          <View style={styles.modalCard}>
             <ScrollView
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              nestedScrollEnabled
               contentContainerStyle={styles.modalScrollContent}>
               <Text style={styles.modalTitle}>Add Appointment</Text>
               <TextInput
@@ -945,22 +1498,29 @@ export default function PlannerScreen() {
                 />
               </View>
 
-              {!shareWithAllConnections && acceptedConnections.length > 0 ? (
+              {!shareWithAllConnections ? (
                 <>
                   <Text style={styles.fieldLabel}>Share with specific connections</Text>
-                  {acceptedConnections.map((c) => (
-                    <Pressable
-                      key={c.id}
-                      onPress={() => toggleShareConnectionId(c.id, false)}
-                      style={styles.connPickRow}>
-                      <MaterialIcons
-                        name={shareConnectionIds.includes(c.id) ? 'check-box' : 'check-box-outline-blank'}
-                        size={22}
-                        color={shareConnectionIds.includes(c.id) ? '#5EEAD4' : '#6B7280'}
-                      />
-                      <Text style={styles.connPickLabel}>{c.connectedHousehold.name}</Text>
-                    </Pressable>
-                  ))}
+                  <Text style={styles.shareHint}>Search by name or username. Tap Load more for additional connections.</Text>
+                  <ConnectionSearchFlatList
+                    householdId={householdId ?? null}
+                    enabled={showAddModal && Boolean(householdId)}
+                    embeddedInParentScrollView
+                    bootstrapConnectionIds={shareConnectionIds}
+                    renderItem={({ item: c }: { item: HouseholdConnectionRecord }) => (
+                      <Pressable
+                        key={c.id}
+                        onPress={() => toggleShareConnectionId(c.id)}
+                        style={styles.connPickRow}>
+                        <MaterialIcons
+                          name={shareConnectionIds.includes(c.id) ? 'check-box' : 'check-box-outline-blank'}
+                          size={22}
+                          color={shareConnectionIds.includes(c.id) ? '#5EEAD4' : '#6B7280'}
+                        />
+                        <Text style={styles.connPickLabel}>{c.connectedHousehold.name}</Text>
+                      </Pressable>
+                    )}
+                  />
                 </>
               ) : null}
 
@@ -1009,224 +1569,7 @@ export default function PlannerScreen() {
                 </Pressable>
               </View>
             </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      <Modal
-        animationType="fade"
-        transparent
-        visible={showEditModal}
-        onRequestClose={() => {
-          setShowEditModal(false);
-          setEditingAppointmentId(null);
-          setEditTimeReadOnly(false);
-        }}>
-        <Pressable style={styles.modalBackdrop} onPress={Keyboard.dismiss}>
-          <Pressable style={styles.modalCard} onPress={Keyboard.dismiss}>
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.modalScrollContent}>
-              <Text style={styles.modalTitle}>Edit appointment</Text>
-              <TextInput
-                onChangeText={setEditTitleInput}
-                placeholder="Title"
-                placeholderTextColor="#6F7B9A"
-                style={styles.modalInput}
-                value={editTitleInput}
-              />
-              <TextInput
-                onChangeText={setEditLocationInput}
-                placeholder="Location"
-                placeholderTextColor="#6F7B9A"
-                style={styles.modalInput}
-                value={editLocationInput}
-              />
-              <TextInput
-                multiline
-                onChangeText={setEditNotesInput}
-                placeholder="Notes (optional)"
-                placeholderTextColor="#6F7B9A"
-                style={styles.modalTextArea}
-                textAlignVertical="top"
-                value={editNotesInput}
-              />
-
-              <Text style={styles.fieldLabel}>Starts</Text>
-              {editTimeReadOnly ? (
-                <Text style={styles.editScheduleLockedHint}>
-                  Time comes from your subscribed calendar. Change details here, or edit the source calendar — start time
-                  updates aren&apos;t applied for imported events.
-                </Text>
-              ) : null}
-              <View style={styles.dateRow}>
-                <Pressable
-                  onPress={() => !editTimeReadOnly && setEditShowDatePicker(true)}
-                  disabled={editTimeReadOnly}
-                  style={[styles.dateBtn, editTimeReadOnly && styles.dateBtnDisabled]}>
-                  <MaterialIcons name="calendar-today" size={14} color="#CBD5E1" />
-                  <Text style={styles.dateBtnText}>
-                    {editStartsAt.toLocaleDateString(undefined, {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => !editTimeReadOnly && setEditShowTimePicker(true)}
-                  disabled={editTimeReadOnly}
-                  style={[styles.dateBtn, editTimeReadOnly && styles.dateBtnDisabled]}>
-                  <MaterialIcons name="schedule" size={14} color="#CBD5E1" />
-                  <Text style={styles.dateBtnText}>
-                    {editStartsAt.toLocaleTimeString(undefined, {
-                      hour: 'numeric',
-                      minute: '2-digit',
-                    })}
-                  </Text>
-                </Pressable>
-              </View>
-
-              {editShowDatePicker && !editTimeReadOnly ? (
-                <DateTimePicker
-                  value={editStartsAt}
-                  mode="date"
-                  display="default"
-                  onChange={(_event: DateTimePickerEvent, selectedDate?: Date) => {
-                    if (Platform.OS === 'android') {
-                      setEditShowDatePicker(false);
-                    }
-                    if (!selectedDate) return;
-                    const updated = new Date(editStartsAt);
-                    updated.setFullYear(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate());
-                    setEditStartsAt(updated);
-                  }}
-                />
-              ) : null}
-              {editShowTimePicker && !editTimeReadOnly ? (
-                <DateTimePicker
-                  value={editStartsAt}
-                  mode="time"
-                  display="default"
-                  onChange={(_event: DateTimePickerEvent, selectedTime?: Date) => {
-                    if (Platform.OS === 'android') {
-                      setEditShowTimePicker(false);
-                    }
-                    if (!selectedTime) return;
-                    const updated = new Date(editStartsAt);
-                    updated.setHours(selectedTime.getHours(), selectedTime.getMinutes(), 0, 0);
-                    setEditStartsAt(updated);
-                  }}
-                />
-              ) : null}
-
-              <View style={styles.shareRow}>
-                <View style={styles.shareRowText}>
-                  <Text style={styles.fieldLabel}>Share with household</Text>
-                  <Text style={styles.shareHint}>When off, only you see this appointment.</Text>
-                </View>
-                <Switch
-                  value={editShareWithHousehold}
-                  onValueChange={setEditShareWithHousehold}
-                  trackColor={{ false: '#374151', true: '#854d0e' }}
-                  thumbColor={editShareWithHousehold ? '#FCD34D' : '#9CA3AF'}
-                />
-              </View>
-
-              <View style={styles.shareRow}>
-                <View style={styles.shareRowText}>
-                  <Text style={styles.fieldLabel}>Share with all connections</Text>
-                  <Text style={styles.shareHint}>Visible to every connected household.</Text>
-                </View>
-                <Switch
-                  value={editShareWithAllConnections}
-                  onValueChange={(v: boolean) => {
-                    setEditShareWithAllConnections(v);
-                    if (v) setEditShareConnectionIds([]);
-                  }}
-                  trackColor={{ false: '#374151', true: '#115e59' }}
-                  thumbColor={editShareWithAllConnections ? '#5EEAD4' : '#9CA3AF'}
-                />
-              </View>
-
-              {!editShareWithAllConnections && acceptedConnections.length > 0 ? (
-                <>
-                  <Text style={styles.fieldLabel}>Share with specific connections</Text>
-                  {acceptedConnections.map((c) => (
-                    <Pressable
-                      key={c.id}
-                      onPress={() => toggleShareConnectionId(c.id, true)}
-                      style={styles.connPickRow}>
-                      <MaterialIcons
-                        name={editShareConnectionIds.includes(c.id) ? 'check-box' : 'check-box-outline-blank'}
-                        size={22}
-                        color={editShareConnectionIds.includes(c.id) ? '#5EEAD4' : '#6B7280'}
-                      />
-                      <Text style={styles.connPickLabel}>{c.connectedHousehold.name}</Text>
-                    </Pressable>
-                  ))}
-                </>
-              ) : null}
-
-              <AssigneePicker
-                label="Assign to"
-                members={members}
-                selectedMembershipId={editAssigneeMembershipId}
-                onSelect={setEditAssigneeMembershipId}
-                isLoading={isLoadingMembers}
-              />
-
-              {editSeriesIsRecurring ? (
-                <>
-                  <Text style={styles.fieldLabel}>Recurrence</Text>
-                  <Text style={styles.editRecurrenceHint}>
-                    {formatRecurrenceDays(editSeriesRecurrenceDays) ?? 'Repeating'} — interval can’t be changed here;
-                    delete and recreate if needed.
-                  </Text>
-                  <Text style={styles.fieldLabel}>Apply changes to</Text>
-                  <View style={styles.scopePillRow}>
-                    {(
-                      [
-                        ['this', 'This only'],
-                        ['this_and_future', 'This & future'],
-                        ['all', 'All'],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <Pressable
-                        key={key}
-                        onPress={() => setEditUpdateScope(key)}
-                        style={[styles.scopePill, editUpdateScope === key && styles.scopePillActive]}>
-                        <Text
-                          style={[styles.scopePillText, editUpdateScope === key && styles.scopePillTextActive]}>
-                          {label}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </>
-              ) : null}
-
-              <View style={styles.modalActions}>
-                <Pressable
-                  onPress={() => {
-                    setShowEditModal(false);
-                    setEditingAppointmentId(null);
-                    setEditTimeReadOnly(false);
-                  }}
-                  style={styles.modalCancelBtn}>
-                  <Text style={styles.modalCancelText}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => void handleSaveEditedAppointment()}
-                  style={styles.modalAddBtn}
-                  disabled={isSavingEdit}>
-                  <Text style={styles.modalAddText}>{isSavingEdit ? 'Saving…' : 'Save'}</Text>
-                </Pressable>
-              </View>
-            </ScrollView>
-          </Pressable>
+          </View>
         </Pressable>
       </Modal>
     </SafeAreaView>
@@ -1283,20 +1626,42 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       backgroundColor: '#2A2208',
     },
     title: { color: theme.textPrimary, fontSize: 39, fontWeight: '700' },
-    subtitle: { color: '#6F7B9A', fontSize: 14, marginTop: -4 },
     addButton: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      width: 44,
+      height: 44,
+      borderRadius: 999,
+      backgroundColor: '#FCD34D',
+    },
+    createChooserCard: {
+      gap: spacing.sm,
+    },
+    createChooserOption: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      backgroundColor: '#FCD34D',
-      borderRadius: 999,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
+      gap: spacing.sm,
+      paddingVertical: 12,
+      paddingHorizontal: spacing.sm,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: '#25324A',
+      backgroundColor: '#141C33',
     },
-    addButtonText: {
-      color: '#151B2E',
-      fontSize: 12,
-      fontWeight: '800',
+    createChooserOptionText: {
+      flex: 1,
+      color: theme.textPrimary,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    createChooserCancel: {
+      alignItems: 'center',
+      paddingVertical: 10,
+    },
+    createChooserCancelText: {
+      color: '#94A3B8',
+      fontSize: 15,
+      fontWeight: '600',
     },
     filtersRow: {
       flexDirection: 'row',
@@ -1336,6 +1701,31 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       alignItems: 'stretch',
       gap: spacing.sm,
     },
+    eventCardLive: {
+      borderWidth: 1,
+      borderColor: 'rgba(52, 211, 153, 0.65)',
+      backgroundColor: 'rgba(52, 211, 153, 0.07)',
+    },
+    eventCardCancelled: {
+      opacity: 0.78,
+    },
+    happeningNowSection: {
+      gap: spacing.sm,
+      marginBottom: spacing.xs,
+    },
+    happeningNowHeadingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: spacing.xs,
+    },
+    happeningNowHeading: {
+      color: '#34D399',
+      fontSize: 12,
+      fontWeight: '800',
+      letterSpacing: 0.6,
+      textTransform: 'uppercase',
+    },
     eventAccent: { width: 4, alignSelf: 'stretch', borderRadius: 6 },
     eventBody: { flex: 1, minWidth: 0, gap: 3, justifyContent: 'center' },
     eventTitleRow: {
@@ -1345,6 +1735,20 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       flexWrap: 'wrap',
     },
     eventTitle: { color: theme.textPrimary, fontSize: 17, fontWeight: '700', lineHeight: 22, flex: 1, minWidth: 120 },
+    eventTitleCancelled: {
+      textDecorationLine: 'line-through',
+      color: theme.textSecondary,
+    },
+    eventCancelledBadge: {
+      fontSize: 10,
+      fontWeight: '800',
+      textTransform: 'uppercase',
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 6,
+      color: '#FCA5A5',
+      backgroundColor: 'rgba(248, 113, 113, 0.2)',
+    },
     visibilityBadge: {
       fontSize: 10,
       fontWeight: '800',
@@ -1393,6 +1797,9 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
+    iconActionDisabled: {
+      opacity: 0.35,
+    },
     shareRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1408,36 +1815,6 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       paddingVertical: 8,
     },
     connPickLabel: { color: theme.textPrimary, fontSize: 14, flex: 1 },
-    editRecurrenceHint: {
-      color: '#9FB0D6',
-      fontSize: 12,
-      lineHeight: 17,
-    },
-    scopePillRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-    },
-    scopePill: {
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: '#25324A',
-      backgroundColor: '#141C33',
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-    },
-    scopePillActive: {
-      borderColor: '#FCD34D',
-      backgroundColor: '#2A2208',
-    },
-    scopePillText: {
-      color: '#CBD5E1',
-      fontSize: 11,
-      fontWeight: '700',
-    },
-    scopePillTextActive: {
-      color: '#FCD34D',
-    },
     metaText: {
       color: '#8E95B0',
       fontSize: 12,
@@ -1459,6 +1836,8 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       backgroundColor: '#0C1324',
       padding: spacing.md,
       maxHeight: '88%',
+      flexShrink: 1,
+      width: '100%',
     },
     modalScrollContent: {
       gap: spacing.sm,
@@ -1517,12 +1896,6 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
     },
     dateBtnDisabled: {
       opacity: 0.45,
-    },
-    editScheduleLockedHint: {
-      color: '#93C5FD',
-      fontSize: 11,
-      lineHeight: 15,
-      marginBottom: 4,
     },
     modalActions: {
       flexDirection: 'row',
@@ -1638,4 +2011,34 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
     calDayList: {
       gap: spacing.xs,
     },
+    calTasksSectionTitle: {
+      color: '#9FB0D6',
+      fontSize: 13,
+      fontWeight: '700',
+      marginTop: spacing.sm,
+      marginBottom: 2,
+    },
+    taskCalRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: '#1A233B',
+      borderRadius: 12,
+      padding: spacing.sm,
+    },
+    taskCalCheck: {
+      paddingVertical: 4,
+      paddingRight: 4,
+      marginLeft: -2,
+    },
+    taskCalMain: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      minWidth: 0,
+    },
+    taskCalText: { flex: 1, minWidth: 0, gap: 2 },
+    taskCalTitle: { color: theme.textPrimary, fontSize: 15, fontWeight: '700' },
+    taskCalMeta: { color: '#9FB0D6', fontSize: 12 },
   });

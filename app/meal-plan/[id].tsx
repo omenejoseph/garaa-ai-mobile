@@ -33,6 +33,8 @@ import {
   type MealRecord,
   type MealType,
 } from '@/src/services/meal-plans-api';
+import { navigateBackOrReplace } from '@/src/navigation/navigate-back-or-replace';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 
@@ -111,6 +113,10 @@ export default function MealPlanDetailScreen() {
   const [removingMealId, setRemovingMealId] = useState<string | null>(null);
   const [isDeletingPlan, setIsDeletingPlan] = useState(false);
 
+  const planIdRef = useRef(id);
+  planIdRef.current = typeof id === 'string' ? id : '';
+  const detailReq = useRequestGeneration();
+
   const refresh = useCallback(async () => {
     if (!id || typeof id !== 'string') {
       setLoadError('Missing meal plan.');
@@ -118,22 +124,30 @@ export default function MealPlanDetailScreen() {
       setPlan(null);
       return;
     }
+    const targetId = id;
+    const gen = detailReq.next();
     setIsLoading(true);
-    setLoadError(null);
+    if (detailReq.isCurrent(gen)) {
+      setLoadError(null);
+    }
     try {
-      const row = await getMealPlan(id);
+      const row = await getMealPlan(targetId);
+      if (!detailReq.isCurrent(gen) || planIdRef.current !== targetId) return;
       setPlan(row);
       setDraftName(row.name ?? '');
       setDraftNotes(row.notes ?? '');
       setDraftStarts(parseLocalYmd(row.startsAt));
       setDraftEnds(parseLocalYmd(row.endsAt));
     } catch (e) {
+      if (!detailReq.isCurrent(gen) || planIdRef.current !== targetId) return;
       setPlan(null);
       setLoadError(e instanceof Error ? e.message : 'Could not load meal plan.');
     } finally {
-      setIsLoading(false);
+      if (detailReq.isCurrent(gen) && planIdRef.current === targetId) {
+        setIsLoading(false);
+      }
     }
-  }, [id]);
+  }, [id, detailReq]);
 
   useFocusEffect(
     useCallback(() => {
@@ -308,7 +322,7 @@ export default function MealPlanDetailScreen() {
     try {
       setIsDeletingPlan(true);
       await deleteMealPlan(id);
-      router.back();
+      navigateBackOrReplace(router, { navigation, fallback: '/meal-plans' });
     } catch (e) {
       Alert.alert('Delete failed', e instanceof Error ? e.message : 'Request failed.');
     } finally {

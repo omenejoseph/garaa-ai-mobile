@@ -20,32 +20,43 @@ export function useOnboardingGate(): OnboardingGateState {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const wasSubscribeGateRef = useRef(false);
 
-  const fetchProfile = useCallback(async () => {
+  const fetchProfile = useCallback(async (mode: 'blocking' | 'background' = 'blocking') => {
     if (!isAuthenticated) {
       setProfile(null);
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (mode === 'blocking') {
+      setLoading(true);
+    }
     try {
       const p = await getUserProfile();
       setProfile(p);
     } catch {
       setProfile(null);
     } finally {
-      setLoading(false);
+      if (mode === 'blocking') {
+        setLoading(false);
+      }
     }
   }, [isAuthenticated]);
 
+  const refresh = useCallback(() => fetchProfile('blocking'), [fetchProfile]);
+
   useEffect(() => {
     if (isHydrating) return;
-    void fetchProfile();
+    void fetchProfile('blocking');
   }, [isHydrating, fetchProfile]);
 
   useEffect(() => {
     const onSubscribeGate = segments[0] === 'subscribe';
+    /**
+     * After Garaa+ / subscribe, refresh profile without toggling the global gate loading flag.
+     * Otherwise `RootNavigator` swaps the whole stack for a spinner and you briefly see `(auth)` /
+     * the wrong route while the navigator remounts.
+     */
     if (wasSubscribeGateRef.current && !onSubscribeGate && isAuthenticated) {
-      void fetchProfile();
+      void fetchProfile('background');
     }
     wasSubscribeGateRef.current = onSubscribeGate;
   }, [segments, isAuthenticated, fetchProfile]);
@@ -81,6 +92,6 @@ export function useOnboardingGate(): OnboardingGateState {
     loading: isAuthenticated && !isHydrating && loading,
     needsOnboarding,
     profile,
-    refresh: fetchProfile,
+    refresh,
   };
 }

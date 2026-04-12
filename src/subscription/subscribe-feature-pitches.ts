@@ -9,6 +9,14 @@ export type SubscribeFeaturePitch = {
 };
 
 const PITCHES: Record<string, SubscribeFeaturePitch> = {
+  assistant: {
+    icon: 'smart-toy',
+    title: 'An assistant for the full household',
+    paragraphs: [
+      'Ask in plain language, get plans, tasks, and updates that stay in sync with everyone.',
+      'Garaa+ unlocks the AI assistant so your home can offload the mental load without losing the thread.',
+    ],
+  },
   'user-settings': {
     icon: 'settings',
     title: 'User settings that actually move the needle',

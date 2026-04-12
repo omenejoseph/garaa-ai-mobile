@@ -32,6 +32,7 @@ import {
   type SupportTicketRecord,
   type SupportTicketStatus,
 } from '@/src/services/support-tickets-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 import {
   MAX_SUPPORT_ATTACHMENTS,
   promptAddSupportScreenshot,
@@ -98,6 +99,9 @@ export default function SupportTicketDetailScreen() {
   const [pendingAttach, setPendingAttach] = useState<PendingAttachment[]>([]);
 
   const ticketId = typeof id === 'string' ? id : '';
+  const ticketIdRef = useRef(ticketId);
+  ticketIdRef.current = ticketId;
+  const detailReq = useRequestGeneration();
 
   const load = useCallback(async () => {
     if (!ticketId) {
@@ -106,22 +110,34 @@ export default function SupportTicketDetailScreen() {
       setLoading(false);
       return;
     }
-    setLoadError(null);
+    const targetId = ticketId;
+    const gen = detailReq.next();
+    if (detailReq.isCurrent(gen)) {
+      setLoadError(null);
+    }
     try {
       setLoading(true);
-      setTicket(await getSupportTicket(ticketId));
+      const row = await getSupportTicket(targetId);
+      if (!detailReq.isCurrent(gen) || ticketIdRef.current !== targetId) return;
+      setTicket(row);
     } catch (e) {
+      if (!detailReq.isCurrent(gen) || ticketIdRef.current !== targetId) return;
       setTicket(null);
       setLoadError(e instanceof Error ? e.message : 'Could not load this request.');
     } finally {
-      setLoading(false);
+      if (detailReq.isCurrent(gen) && ticketIdRef.current === targetId) {
+        setLoading(false);
+      }
     }
-  }, [ticketId]);
+  }, [ticketId, detailReq]);
+
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   useFocusEffect(
     useCallback(() => {
-      void load();
-    }, [load])
+      void loadRef.current();
+    }, [])
   );
 
   useLayoutEffect(() => {

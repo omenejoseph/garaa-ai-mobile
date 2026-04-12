@@ -13,7 +13,7 @@ type Props = {
 
 export function FloatingAssistantFab({ bottomOffset }: Props) {
   const theme = useAppTheme();
-  const { isSubscribed } = useSubscription();
+  const { isSubscribed, backendLoaded } = useSubscription();
 
   return (
     <View style={[styles.anchor, { bottom: bottomOffset }]} pointerEvents="box-none">
@@ -22,14 +22,14 @@ export function FloatingAssistantFab({ bottomOffset }: Props) {
           if (Platform.OS === 'ios') {
             void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
           }
-          if (!isSubscribed) {
+          if (backendLoaded && !isSubscribed) {
             Alert.alert(
               'Garaa+',
               'The AI assistant is included with Garaa+. Subscribe to unlock it for your household.',
               [
                 { text: 'Not now', style: 'cancel' },
-                { text: 'View plans', onPress: () => router.push('/subscribe') },
-              ]
+                { text: 'View plans', onPress: () => router.push({ pathname: '/subscribe', params: { feature: 'assistant' } }) },
+              ],
             );
             return;
           }

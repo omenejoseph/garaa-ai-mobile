@@ -84,10 +84,6 @@ messages:
       signal is pushed to Firebase Realtime Database at `support_chats/{ticketId}/last_message`
       so the other party can display the message in real time without polling.
       The sender's typing indicator is also cleared automatically.
-
-      RTDB security rules must allow authenticated ticket participants to read the ticket node
-      and to write only their own `presence/{uid}` and `typing/{uid}` leaves (e.g.
-      `.write` on those paths when `auth.uid == $uid`). `last_message` should be server-only.
     parameters:
       - $ref: '../household-ai-v1.yaml#/components/parameters/SupportTicketId'
     requestBody:

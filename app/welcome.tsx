@@ -35,6 +35,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { APP_DISPLAY_NAME } from '@/src/design-system/branding';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
+import { initAmplitude, isAmplitudeConfigured, trackEvent } from '@/src/analytics/amplitude';
 import { usePreAuthOnboarding } from '@/src/onboarding/pre-auth-onboarding-context';
 import { WELCOME_SLIDES } from '@/src/onboarding/welcome-slides';
 
@@ -231,6 +232,31 @@ export default function WelcomeScreen() {
   const [index, setIndex] = useState(0);
   const scrollX = useSharedValue(0);
   const lastIndexRef = useRef(0);
+  const sessionStartedAtRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isAmplitudeConfigured()) return;
+    sessionStartedAtRef.current = Date.now();
+    void initAmplitude().then(() => {
+      trackEvent('pre_auth_onboarding_started', {
+        slide_count: WELCOME_SLIDES.length,
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isAmplitudeConfigured()) return;
+    const slide = WELCOME_SLIDES[index];
+    if (!slide) return;
+    void initAmplitude().then(() => {
+      trackEvent('pre_auth_onboarding_slide_viewed', {
+        slide_index: index,
+        slide_title: slide.title,
+        slide_icon: String(slide.icon),
+        slide_count: WELCOME_SLIDES.length,
+      });
+    });
+  }, [index]);
 
   const onScroll = useAnimatedScrollHandler({
     onScroll: (e) => {
@@ -256,16 +282,47 @@ export default function WelcomeScreen() {
 
   const goNext = useCallback(() => {
     if (index < LAST_INDEX) {
+      if (isAmplitudeConfigured()) {
+        void initAmplitude().then(() => {
+          trackEvent('pre_auth_onboarding_next_tap', {
+            from_slide_index: index,
+            slide_count: WELCOME_SLIDES.length,
+          });
+        });
+      }
       const next = index + 1;
       setIndex(next);
       scrollRef.current?.scrollTo({ x: next * width, animated: true });
     }
   }, [index, width]);
 
+  const trackPreAuthComplete = useCallback(
+    (method: 'get_started' | 'skip' | 'create_account') => {
+      if (!isAmplitudeConfigured()) return;
+      const started = sessionStartedAtRef.current;
+      void initAmplitude().then(() => {
+        trackEvent('pre_auth_onboarding_completed', {
+          method,
+          last_slide_index: index,
+          slide_count: WELCOME_SLIDES.length,
+          duration_ms: started != null ? Date.now() - started : undefined,
+        });
+      });
+    },
+    [index]
+  );
+
   const finish = useCallback(async () => {
+    trackPreAuthComplete('get_started');
     await markCompleted();
     router.replace('/login');
-  }, [markCompleted, router]);
+  }, [markCompleted, router, trackPreAuthComplete]);
+
+  const skipToSignIn = useCallback(async () => {
+    trackPreAuthComplete('skip');
+    await markCompleted();
+    router.replace('/login');
+  }, [markCompleted, router, trackPreAuthComplete]);
 
   const brand = theme.brand;
   const mutedCircle = theme.surfaceAlt;
@@ -332,7 +389,7 @@ export default function WelcomeScreen() {
         )}
         {index < LAST_INDEX ? (
           <Pressable
-            onPress={() => void finish()}
+            onPress={() => void skipToSignIn()}
             style={styles.skipBtn}
             accessibilityRole="button"
             accessibilityLabel="Skip to sign in">
@@ -342,6 +399,7 @@ export default function WelcomeScreen() {
           <Pressable
             onPress={() => {
               void (async () => {
+                trackPreAuthComplete('create_account');
                 await markCompleted();
                 router.push('/register');
               })();

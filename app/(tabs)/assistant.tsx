@@ -52,10 +52,12 @@ import { getMealPlan } from '@/src/services/meal-plans-api';
 import { buildMealGroceryAssistantPrompt } from '@/src/utils/meal-grocery-assistant-prompt';
 import { buildMealPlanAssistantPrompt } from '@/src/utils/meal-plan-assistant-prompt';
 import { ApiError, getUserFriendlyApiMessage } from '@/src/services/api';
-import { useSubscription } from '@/src/subscription/subscription-context';
+import { isFirebaseLoggingEnabled } from '@/src/firebase/logging';
 import { createUploadUrl, uploadFileToPresignedUrl } from '@/src/services/storage-api';
 import { formatMealPlanDateRange } from '@/src/services/meal-plans-api';
 import { buildChatRecommendationDetail, buildMealPlanChatDetail } from '@/src/utils/suggestion-details';
+import { useSubscription } from '@/src/subscription/subscription-context';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 const ACCEPTED_RECOMMENDATIONS_KEY = 'assistant.acceptedRecommendations.v1';
 const MAX_RECORDING_SECONDS = 120;
@@ -637,7 +639,7 @@ export default function AssistantScreen() {
     return Math.floor(contentW * 0.88);
   }, [windowWidth, insets.left, insets.right]);
   const { householdId } = useAuth();
-  const { isSubscribed } = useSubscription();
+  const { isSubscribed, backendLoaded } = useSubscription();
   const params = useLocalSearchParams<{
     transcript?: string;
     auto?: string | string[];
@@ -653,6 +655,10 @@ export default function AssistantScreen() {
   const mealPlanBootstrapInFlightRef = useRef(false);
   const mealGrocerySessionHandledRef = useRef<string | null>(null);
   const mealGroceryBootstrapInFlightRef = useRef(false);
+  const mealPlanBootReq = useRequestGeneration();
+  const mealGroceryBootReq = useRequestGeneration();
+  /** Drop stale thread payloads if `loadLatestConversation` is triggered again while requests are in flight. */
+  const conversationLoadGenRef = useRef(0);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState('');
@@ -743,15 +749,20 @@ export default function AssistantScreen() {
   }): Promise<ChatMessage[] | null> => {
     const asRefresh = opts?.asRefresh ?? false;
     const silent = opts?.silent ?? false;
+    const gen = ++conversationLoadGenRef.current;
     try {
       if (!silent) {
         if (asRefresh) setRefreshing(true);
         else setIsLoading(true);
       }
-      setErrorMessage(null);
+      if (gen === conversationLoadGenRef.current) {
+        setErrorMessage(null);
+      }
       const threads = await listConversations(20);
+      if (gen !== conversationLoadGenRef.current) return null;
       const latest = threads[0];
       if (!latest) {
+        if (gen !== conversationLoadGenRef.current) return null;
         setConversationId(null);
         setMessages([]);
         setQuickReplies([]);
@@ -763,8 +774,10 @@ export default function AssistantScreen() {
         return [];
       }
 
+      if (gen !== conversationLoadGenRef.current) return null;
       setConversationId(latest.id);
       const fullThread = latest.messages.length > 0 ? latest : await getConversation(latest.id);
+      if (gen !== conversationLoadGenRef.current) return null;
       setMessages(fullThread.messages);
 
       const latestAssistant = [...fullThread.messages].reverse().find((item) => item.role === 'assistant');
@@ -777,11 +790,12 @@ export default function AssistantScreen() {
       setRecommendationMessageId(latestAssistant?.id ?? suggestionSet.messageId ?? null);
       return fullThread.messages;
     } catch (error) {
+      if (gen !== conversationLoadGenRef.current) return null;
       const message = error instanceof Error ? error.message : 'Failed to load assistant conversation.';
       setErrorMessage(message);
       return null;
     } finally {
-      if (!silent) {
+      if (!silent && gen === conversationLoadGenRef.current) {
         if (asRefresh) setRefreshing(false);
         else setIsLoading(false);
       }
@@ -955,7 +969,9 @@ export default function AssistantScreen() {
           mealPlanId: input.mealPlanId ?? null,
           mealId: input.mealId ?? null,
           onEvent: (event: ChatStreamEvent) => {
-            console.log('[assistant][stream-event]', event.event, event.data);
+            if (isFirebaseLoggingEnabled()) {
+              console.log('[assistant][stream-event]', event.event, event.data);
+            }
 
             if (event.event === 'error') {
               const errMsg = extractStreamErrorMessage(event.data) ?? 'Something went wrong.';
@@ -1131,8 +1147,7 @@ export default function AssistantScreen() {
       }
 
       mealPlanBootstrapInFlightRef.current = true;
-
-      let cancelled = false;
+      const bootGen = mealPlanBootReq.next();
 
       void (async () => {
         setConversationId(null);
@@ -1153,7 +1168,7 @@ export default function AssistantScreen() {
 
         try {
           const planRow = await getMealPlan(mealPlanId);
-          if (cancelled) return;
+          if (!mealPlanBootReq.isCurrent(bootGen)) return;
           const prompt = buildMealPlanAssistantPrompt(planRow);
           const shouldAutoSend = auto === '1' || auto === 'true';
           if (shouldAutoSend && prompt.trim()) {
@@ -1166,17 +1181,17 @@ export default function AssistantScreen() {
           } else {
             setDraft(prompt);
           }
-          if (!cancelled) {
+          if (mealPlanBootReq.isCurrent(bootGen)) {
             mealPlanSessionHandledRef.current = dedupeKey;
           }
         } catch (error) {
-          if (!cancelled) {
+          if (mealPlanBootReq.isCurrent(bootGen)) {
             setErrorMessage(error instanceof Error ? error.message : 'Could not open meal plan assistant.');
           }
         } finally {
           mealPlanBootstrapInFlightRef.current = false;
-          setIsLoading(false);
-          if (!cancelled) {
+          if (mealPlanBootReq.isCurrent(bootGen)) {
+            setIsLoading(false);
             router.setParams({
               mealPlanId: undefined,
               fresh: undefined,
@@ -1188,7 +1203,7 @@ export default function AssistantScreen() {
       })();
 
       return () => {
-        cancelled = true;
+        mealPlanBootReq.next();
       };
     }, [params.mealPlanId, params.groceryMealId, params.fresh, params.auto, params.session, sendMessageWithStream])
   );
@@ -1211,8 +1226,7 @@ export default function AssistantScreen() {
       }
 
       mealGroceryBootstrapInFlightRef.current = true;
-
-      let cancelled = false;
+      const bootGen = mealGroceryBootReq.next();
 
       void (async () => {
         setConversationId(null);
@@ -1233,10 +1247,10 @@ export default function AssistantScreen() {
 
         try {
           const planRow = await getMealPlan(navPlanId);
-          if (cancelled) return;
+          if (!mealGroceryBootReq.isCurrent(bootGen)) return;
           const mealRow = planRow.meals.find((m) => m.id === groceryMealId);
           if (!mealRow) {
-            if (!cancelled) {
+            if (mealGroceryBootReq.isCurrent(bootGen)) {
               setErrorMessage('That meal is no longer on this plan.');
             }
             return;
@@ -1253,17 +1267,17 @@ export default function AssistantScreen() {
           } else {
             setDraft(prompt);
           }
-          if (!cancelled) {
+          if (mealGroceryBootReq.isCurrent(bootGen)) {
             mealGrocerySessionHandledRef.current = dedupeKey;
           }
         } catch (error) {
-          if (!cancelled) {
+          if (mealGroceryBootReq.isCurrent(bootGen)) {
             setErrorMessage(error instanceof Error ? error.message : 'Could not open grocery assistant.');
           }
         } finally {
           mealGroceryBootstrapInFlightRef.current = false;
-          setIsLoading(false);
-          if (!cancelled) {
+          if (mealGroceryBootReq.isCurrent(bootGen)) {
+            setIsLoading(false);
             router.setParams({
               groceryMealId: undefined,
               navPlanId: undefined,
@@ -1276,7 +1290,7 @@ export default function AssistantScreen() {
       })();
 
       return () => {
-        cancelled = true;
+        mealGroceryBootReq.next();
       };
     }, [params.groceryMealId, params.navPlanId, params.fresh, params.auto, params.session, sendMessageWithStream])
   );
@@ -1577,14 +1591,14 @@ export default function AssistantScreen() {
     if (auto !== 'record' && auto !== 'camera') return;
     if (isLoading) return;
 
-    if (!isSubscribed) {
+    if (backendLoaded && !isSubscribed) {
       router.setParams({ auto: undefined });
       Alert.alert(
         'Garaa+',
         'The AI assistant is included with Garaa+. Subscribe to unlock it for your household.',
         [
           { text: 'Not now', style: 'cancel' },
-          { text: 'View plans', onPress: () => router.push('/subscribe') },
+          { text: 'View plans', onPress: () => router.push({ pathname: '/subscribe', params: { feature: 'assistant' } }) },
         ],
       );
       return;
@@ -1603,7 +1617,7 @@ export default function AssistantScreen() {
     }, delay);
 
     return () => clearTimeout(t);
-  }, [isLoading, isSubscribed, params.auto]);
+  }, [isLoading, params.auto, backendLoaded, isSubscribed]);
 
   async function handleAcceptRecommendation(rec: RecommendationItem) {
     if (!recommendationMessageId || acceptingRecommendationIndex !== null) {
@@ -1691,7 +1705,7 @@ export default function AssistantScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.content}>
         <View style={styles.headerRow}>
           <View>

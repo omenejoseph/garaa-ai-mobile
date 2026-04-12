@@ -42,6 +42,11 @@ export type CreateTaskInput = {
   priority?: 'low' | 'medium' | 'high';
   /** Days between occurrences (1–365). Omit or null for a one-off task. */
   recurrenceDays?: number | null;
+  /**
+   * Private tasks are only visible to the creator; the API assigns them to the creator.
+   * Assignee passed here is ignored when true.
+   */
+  isPrivate?: boolean;
 };
 
 type TaskStatus = 'pending' | 'in_progress' | 'completed';
@@ -62,6 +67,7 @@ type TaskApiRow = {
   completed_at?: string | null;
   is_recurring?: boolean;
   recurrence_days?: number | null;
+  is_private?: boolean;
   series_id?: string | null;
   created_at?: string;
   updated_at?: string;
@@ -93,6 +99,8 @@ export type TaskRecord = {
   completedAt?: string | null;
   isRecurring: boolean;
   recurrenceDays?: number | null;
+  /** Only visible to the creator; API omits these for other household members. */
+  isPrivate: boolean;
   seriesId?: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
@@ -138,6 +146,7 @@ export type UpdateTaskInput = {
   assignedToMembershipId?: string | null;
   priority?: TaskPriority;
   status?: TaskStatus;
+  isPrivate?: boolean;
   /** For recurring tasks: which occurrences receive the update. */
   scope?: RecurrenceScope;
 };
@@ -147,15 +156,18 @@ function normalizePrefix(prefix: string): string {
   return withLeadingSlash.replace(/\/+$/, '');
 }
 
+/** New tasks are always created with `medium` priority; `input.priority` is ignored. */
 export async function createQuickTask(input: CreateTaskInput): Promise<{ id: string; title: string }> {
+  const isPrivate = Boolean(input.isPrivate);
   const payload = await api.post<CreateTaskResponse>(`${API_PREFIX}/tasks`, {
     title: input.title,
     due_at: input.dueAt,
-    assigned_to_membership_id: input.assignedToMembershipId,
-    priority: input.priority,
+    ...(isPrivate ? {} : { assigned_to_membership_id: input.assignedToMembershipId }),
+    priority: 'medium',
     ...(input.recurrenceDays != null
       ? { recurrence_days: input.recurrenceDays }
       : {}),
+    ...(isPrivate ? { is_private: true } : {}),
   });
   return {
     id: payload.data.id,
@@ -227,6 +239,7 @@ function mapTaskRow(task: TaskApiRow): TaskRecord {
     overdueDays: task.overdue_days ?? null,
     isRecurring: Boolean(task.is_recurring),
     recurrenceDays: task.recurrence_days ?? null,
+    isPrivate: Boolean(task.is_private),
     seriesId: task.series_id ?? null,
     createdAt: task.created_at ?? null,
     updatedAt: task.updated_at ?? null,
@@ -269,11 +282,15 @@ export async function listTaskMessages(
   };
 }
 
-export async function storeTaskMessage(taskId: string, body: string): Promise<TaskMessageRecord> {
+export async function storeTaskMessage(
+  taskId: string,
+  body: string,
+  mentions?: string[]
+): Promise<TaskMessageRecord> {
   const trimmed = body.trim();
-  const payload = await api.post<TaskMessageResponse>(`${API_PREFIX}/tasks/${taskId}/messages`, {
-    body: trimmed,
-  });
+  const json: { body: string; mentions?: string[] } = { body: trimmed };
+  if (mentions?.length) json.mentions = mentions;
+  const payload = await api.post<TaskMessageResponse>(`${API_PREFIX}/tasks/${taskId}/messages`, json);
   return mapTaskMessage(payload.data);
 }
 
@@ -292,6 +309,7 @@ export async function updateTask(taskId: string, input: UpdateTaskInput): Promis
   }
   if (input.priority !== undefined) body.priority = input.priority;
   if (input.status !== undefined) body.status = input.status;
+  if (input.isPrivate !== undefined) body.is_private = input.isPrivate;
   if (input.scope !== undefined) body.scope = input.scope;
 
   const payload = await api.put<TaskResponse>(`${API_PREFIX}/tasks/${taskId}`, body);

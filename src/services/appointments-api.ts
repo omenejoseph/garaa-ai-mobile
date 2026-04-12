@@ -50,6 +50,8 @@ export type AppointmentApiRow = {
   is_from_connection?: boolean;
   is_external?: boolean;
   calendar_subscription_id?: string | null;
+  /** `scheduled` (default) or `cancelled` */
+  status?: string | null;
 };
 
 type AppointmentCollectionResponse = {
@@ -79,9 +81,12 @@ export type AppointmentContactRecord = {
   pivotNotes: string | null;
 };
 
+export type AppointmentStatus = 'scheduled' | 'cancelled';
+
 export type AppointmentRecord = {
   id: string;
   type: 'general' | 'keep_in_touch' | 'holiday';
+  status: AppointmentStatus;
   title: string;
   location?: string | null;
   notes?: string | null;
@@ -193,9 +198,12 @@ export function mapAppointmentFromApiRow(appointment: AppointmentApiRow): Appoin
       : appointment.type === 'holiday'
         ? 'holiday'
         : 'general';
+  const st = appointment.status?.toLowerCase();
+  const status: AppointmentStatus = st === 'cancelled' ? 'cancelled' : 'scheduled';
   const row: AppointmentRecord = {
     id: appointment.id,
     type: apptType,
+    status,
     title: appointment.title,
     location: appointment.location ?? null,
     notes: appointment.notes ?? null,
@@ -313,4 +321,23 @@ export async function deleteAppointment(
     query: scope ? { scope } : undefined,
     headers,
   });
+}
+
+/** Soft-cancel: appointment stays visible with `status: cancelled`. Use DELETE to remove permanently. */
+export async function cancelAppointment(
+  appointmentId: string,
+  scope?: RecurrenceScope,
+  opts?: { householdId?: string | null }
+): Promise<AppointmentRecord> {
+  const headers =
+    opts?.householdId && opts.householdId.trim() ? { 'X-Household-Id': opts.householdId.trim() } : undefined;
+  const payload = await api.post<AppointmentResponse>(
+    `${API_PREFIX}/appointments/${appointmentId}/cancel`,
+    {},
+    {
+      query: scope ? { scope } : undefined,
+      headers,
+    }
+  );
+  return mapAppointmentFromApiRow(payload.data);
 }

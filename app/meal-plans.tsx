@@ -1,7 +1,7 @@
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Keyboard,
@@ -30,6 +30,7 @@ import {
   type MealPlanRecord,
   type MealRecord,
 } from '@/src/services/meal-plans-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 type ViewMode = 'list' | 'calendar';
 
@@ -105,49 +106,86 @@ export default function MealPlansScreen() {
   const [deletingPlanId, setDeletingPlanId] = useState<string | null>(null);
   const [createModalFieldErrors, setCreateModalFieldErrors] = useState<Record<string, string>>({});
 
+  const plansReq = useRequestGeneration();
+  const calendarMonthRequestGen = useRef(0);
+  const calendarMonthInflightRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
+
   const loadPlans = useCallback(async (opts?: { asRefresh?: boolean }) => {
     const asRefresh = opts?.asRefresh ?? false;
+    const gen = plansReq.next();
     try {
       if (asRefresh) setRefreshing(true);
       else setIsLoading(true);
-      setErrorMessage(null);
+      if (plansReq.isCurrent(gen)) {
+        setErrorMessage(null);
+      }
       const list = await listMealPlans({ perPage: 150 });
+      if (!plansReq.isCurrent(gen)) return;
       const sorted = [...list].sort((a, b) => (a.startsAt < b.startsAt ? 1 : a.startsAt > b.startsAt ? -1 : 0));
       setPlans(sorted);
     } catch (error) {
+      if (!plansReq.isCurrent(gen)) return;
       const message = error instanceof Error ? error.message : 'Failed to load meal plans.';
       setErrorMessage(message);
     } finally {
-      if (asRefresh) setRefreshing(false);
-      else setIsLoading(false);
+      if (plansReq.isCurrent(gen)) {
+        if (asRefresh) setRefreshing(false);
+        else setIsLoading(false);
+      }
     }
-  }, []);
+  }, [plansReq]);
 
   const loadCalendarMonth = useCallback(async (month: Date, opts?: { quiet?: boolean }) => {
-    const quiet = opts?.quiet ?? false;
-    try {
-      if (!quiet) setCalendarLoading(true);
-      setErrorMessage(null);
-      const list = await listMealPlans({ perPage: 200 });
-      const overlapping = list.filter((p) => planOverlapsMonth(p, month));
-      const enriched = await Promise.all(
-        overlapping.map(async (p) => {
-          if (p.meals.length > 0) return p;
-          try {
-            return await getMealPlan(p.id);
-          } catch {
-            return p;
-          }
-        })
-      );
-      setCalendarPlans(enriched);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to load meals for this month.';
-      setErrorMessage(message);
-      setCalendarPlans([]);
-    } finally {
-      if (!quiet) setCalendarLoading(false);
+    const y = month.getFullYear();
+    const mo = month.getMonth();
+    const key = `${y}-${mo}`;
+    const existing = calendarMonthInflightRef.current;
+    if (existing?.key === key) {
+      return existing.promise;
     }
+    const quiet = opts?.quiet ?? false;
+    const gen = ++calendarMonthRequestGen.current;
+
+    const work = (async () => {
+      try {
+        if (!quiet) setCalendarLoading(true);
+        if (gen === calendarMonthRequestGen.current) {
+          setErrorMessage(null);
+        }
+        const list = await listMealPlans({ perPage: 200 });
+        if (gen !== calendarMonthRequestGen.current) return;
+        const overlapping = list.filter((p) => planOverlapsMonth(p, month));
+        const enriched = await Promise.all(
+          overlapping.map(async (p) => {
+            if (p.meals.length > 0) return p;
+            try {
+              return await getMealPlan(p.id);
+            } catch {
+              return p;
+            }
+          })
+        );
+        if (gen !== calendarMonthRequestGen.current) return;
+        setCalendarPlans(enriched);
+      } catch (error) {
+        if (gen !== calendarMonthRequestGen.current) return;
+        const message = error instanceof Error ? error.message : 'Failed to load meals for this month.';
+        setErrorMessage(message);
+        setCalendarPlans([]);
+      } finally {
+        if (gen === calendarMonthRequestGen.current && !quiet) {
+          setCalendarLoading(false);
+        }
+      }
+    })();
+
+    calendarMonthInflightRef.current = { key, promise: work };
+    void work.finally(() => {
+      if (calendarMonthInflightRef.current?.promise === work) {
+        calendarMonthInflightRef.current = null;
+      }
+    });
+    return work;
   }, []);
 
   useFocusEffect(

@@ -1,18 +1,35 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import type { ProductSubscription } from 'expo-iap';
 import * as Linking from 'expo-linking';
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { initAmplitude, isAmplitudeConfigured, trackEvent } from '@/src/analytics/amplitude';
+import { useAuth } from '@/src/auth/auth-context';
+import { setStoredValue } from '@/src/auth/session-storage';
 import { Screen } from '@/src/design-system/components';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
 import type { IapSubscriptionProductId } from '@/src/constants/iap-products';
+import { updateUserOnboarding } from '@/src/services/user-settings-api';
 import type { SubscriptionPlanCatalogItem } from '@/src/services/subscriptions-api';
+import { useOnboardingGate } from '@/src/onboarding/use-onboarding-gate';
+import { SUBSCRIBE_INITIAL_PITCH_SHOWN_USER_ID_KEY } from '@/src/storage/app-storage-keys';
+import { APP_HOME_HREF, navigateBackOrReplace } from '@/src/navigation/navigate-back-or-replace';
 import { ORDERED_PLAN_SKUS, PLAN_COPY, planTierLabel } from '@/src/subscription/plan-catalog';
 import { getSubscribeFeaturePitch, type SubscribeFeaturePitch } from '@/src/subscription/subscribe-feature-pitches';
+import { SubscribeExploreFirstCta } from '@/src/subscription/subscribe-explore-first-cta';
 import { describeSubscriptionIntroOffer } from '@/src/subscription/subscription-promo-line';
 import { useSubscription } from '@/src/subscription/subscription-context';
 
@@ -113,12 +130,31 @@ function SubscribeHeroIcons({
   );
 }
 
+const EXPLORE_BOTTOM_BAR_HEIGHT = 34;
+
 export default function SubscribeScreen() {
   const theme = useAppTheme();
   const styles = makeStyles(theme);
+  const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { feature: featureParam } = useLocalSearchParams<{ feature?: string | string[] }>();
+  const navigation = useNavigation();
+  const { user } = useAuth();
+  const onboardingGate = useOnboardingGate();
+  const { feature: featureParam, fromInitialLogin: fromInitialLoginParam } = useLocalSearchParams<{
+    feature?: string | string[];
+    fromInitialLogin?: string | string[];
+  }>();
+  const isFromInitialLogin =
+    fromInitialLoginParam === '1' ||
+    (Array.isArray(fromInitialLoginParam) && fromInitialLoginParam[0] === '1');
   const featurePitch = useMemo(() => getSubscribeFeaturePitch(featureParam), [featureParam]);
+  const featureKey = useMemo(() => {
+    if (featureParam == null) return undefined;
+    const raw = Array.isArray(featureParam) ? featureParam[0] : featureParam;
+    const k = raw?.trim()?.toLowerCase();
+    return k || undefined;
+  }, [featureParam]);
+  const paywallViewLoggedRef = useRef(false);
   const {
     isIapAvailable,
     connected,
@@ -135,6 +171,44 @@ export default function SubscribeScreen() {
     restore,
     clearError,
   } = useSubscription();
+
+  useEffect(() => {
+    if (!isAmplitudeConfigured() || paywallViewLoggedRef.current) return;
+    paywallViewLoggedRef.current = true;
+    void initAmplitude().then(() => {
+      trackEvent('paywall_viewed', {
+        feature_pitch_key: featureKey,
+        iap_available: isIapAvailable,
+      });
+    });
+  }, [featureKey, isIapAvailable]);
+
+  useEffect(() => {
+    if (!isFromInitialLogin || !user?.id) return;
+    void setStoredValue(SUBSCRIBE_INITIAL_PITCH_SHOWN_USER_ID_KEY, user.id);
+  }, [isFromInitialLogin, user?.id]);
+
+  const showExploreFirst =
+    !onboardingGate.loading &&
+    !isSubscribed &&
+    onboardingGate.profile != null &&
+    onboardingGate.profile.onboarding_completed !== true;
+
+  const exploreAppWithoutSubscribing = useCallback(async () => {
+    try {
+      await updateUserOnboarding({ onboarding_completed: true });
+      await onboardingGate.refresh();
+      router.replace('/(tabs)');
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'Could not continue. Please try again.';
+      Alert.alert('Something went wrong', message);
+    }
+  }, [onboardingGate.refresh, router]);
+
+  const scrollBottomPadding = useMemo(() => {
+    if (!showExploreFirst) return spacing.xl;
+    return spacing.lg + EXPLORE_BOTTOM_BAR_HEIGHT + Math.max(insets.bottom, 8);
+  }, [showExploreFirst, insets.bottom]);
 
   const rows = useMemo((): PlanRow[] => {
     const bySku = new Map<string, PlanRow>();
@@ -199,52 +273,69 @@ export default function SubscribeScreen() {
 
   if (!isIapAvailable) {
     return (
-      <Screen
-        title="Garaa+ subscription"
-        subtitle="Unlock premium features on your phone."
-        onRefresh={refresh}
-        refreshing={loading}>
-        {featurePitch ? <SubscribeFeaturePitchCard pitch={featurePitch} styles={styles} /> : null}
-        <View style={styles.notice}>
-          <MaterialIcons name="phone-iphone" size={40} color={theme.textSecondary} />
-          <Text style={styles.noticeTitle}>Available on iOS and Android</Text>
-          <Text style={styles.noticeBody}>
-            Subscriptions are purchased through the App Store or Google Play. Open Garaa on your device to subscribe or
-            restore a purchase.
-          </Text>
-        </View>
-        {planCatalog.length > 0 ? (
-          <View style={styles.plans}>
-            <Text style={styles.webCatalogTitle}>Plans</Text>
-            {planCatalog.map((meta) => (
-              <View key={meta.productId} style={styles.planCardLegacy}>
-                <View style={styles.planHeaderLegacy}>
-                  <Text style={styles.planLabelLegacy}>{planTierLabel(meta.plan)}</Text>
-                  <View style={styles.creditsPill}>
-                    <MaterialIcons name="bolt" size={16} color={theme.brand} />
-                    <Text style={styles.creditsPillText}>
-                      {meta.credits} credits / {meta.interval}
-                    </Text>
+      <View style={styles.webSubscribeRoot}>
+        <Screen
+          title="Garaa+ subscription"
+          subtitle="Unlock premium features on your phone."
+          onRefresh={refresh}
+          refreshing={loading}>
+          {featurePitch ? <SubscribeFeaturePitchCard pitch={featurePitch} styles={styles} /> : null}
+          <View style={styles.notice}>
+            <MaterialIcons name="phone-iphone" size={40} color={theme.textSecondary} />
+            <Text style={styles.noticeTitle}>Available on iOS and Android</Text>
+            <Text style={styles.noticeBody}>
+              Subscriptions are purchased through the App Store or Google Play. Open Garaa on your device to subscribe or
+              restore a purchase.
+            </Text>
+          </View>
+          {planCatalog.length > 0 ? (
+            <View style={styles.plans}>
+              <Text style={styles.webCatalogTitle}>Plans</Text>
+              {planCatalog.map((meta) => (
+                <View key={meta.productId} style={styles.planCardLegacy}>
+                  <View style={styles.planHeaderLegacy}>
+                    <Text style={styles.planLabelLegacy}>{planTierLabel(meta.plan)}</Text>
+                    <View style={styles.creditsPill}>
+                      <MaterialIcons name="bolt" size={16} color={theme.brand} />
+                      <Text style={styles.creditsPillText}>
+                        {meta.credits} credits / {meta.interval}
+                      </Text>
+                    </View>
                   </View>
+                  <Text style={styles.planDescriptionLegacy}>{meta.description}</Text>
                 </View>
-                <Text style={styles.planDescriptionLegacy}>{meta.description}</Text>
-              </View>
-            ))}
+              ))}
+            </View>
+          ) : null}
+          <View style={styles.footerLinks}>
+            <LegalLink label="Terms of Service" url={TERMS_URL} theme={theme} />
+            <Text style={styles.footerDot}>·</Text>
+            <LegalLink label="Privacy Policy" url={PRIVACY_URL} theme={theme} />
+          </View>
+          {showExploreFirst ? <View style={{ height: EXPLORE_BOTTOM_BAR_HEIGHT + 8 }} /> : null}
+          <Pressable
+            onPress={() => navigateBackOrReplace(router, { navigation, fallback: APP_HOME_HREF })}
+            style={({ pressed }: { pressed: boolean }) => [styles.secondaryBtn, pressed && styles.btnPressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Go back">
+            <Text style={styles.secondaryBtnText}>Go back</Text>
+          </Pressable>
+        </Screen>
+        {showExploreFirst ? (
+          <View
+            style={[
+              styles.exploreBottomBar,
+              {
+                paddingBottom: Math.max(insets.bottom, 10),
+                backgroundColor: theme.background,
+                borderTopColor: theme.border,
+              },
+            ]}
+            pointerEvents="box-none">
+            <SubscribeExploreFirstCta onPress={() => void exploreAppWithoutSubscribing()} />
           </View>
         ) : null}
-        <View style={styles.footerLinks}>
-          <LegalLink label="Terms of Service" url={TERMS_URL} theme={theme} />
-          <Text style={styles.footerDot}>·</Text>
-          <LegalLink label="Privacy Policy" url={PRIVACY_URL} theme={theme} />
-        </View>
-        <Pressable
-          onPress={() => router.back()}
-          style={({ pressed }: { pressed: boolean }) => [styles.secondaryBtn, pressed && styles.btnPressed]}
-          accessibilityRole="button"
-          accessibilityLabel="Go back">
-          <Text style={styles.secondaryBtnText}>Go back</Text>
-        </Pressable>
-      </Screen>
+      </View>
     );
   }
 
@@ -258,11 +349,11 @@ export default function SubscribeScreen() {
       : 'SUBSCRIBE';
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.pagePad}>
         <ScrollView
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator>
           <View style={styles.heroBlock}>
@@ -413,6 +504,14 @@ export default function SubscribeScreen() {
                 <Pressable
                   onPress={() => {
                     if (!selectedSku || !selectedSub) return;
+                    if (isAmplitudeConfigured()) {
+                      void initAmplitude().then(() => {
+                        trackEvent('subscription_purchase_tap', {
+                          sku: selectedSku,
+                          platform: Platform.OS,
+                        });
+                      });
+                    }
                     void purchase(selectedSku);
                   }}
                   disabled={!selectedSub || Boolean(purchasingSku) || isSubscribed}
@@ -440,7 +539,14 @@ export default function SubscribeScreen() {
             </View>
 
             <Pressable
-              onPress={() => void restore()}
+              onPress={() => {
+                if (isAmplitudeConfigured()) {
+                  void initAmplitude().then(() => {
+                    trackEvent('subscription_restore_tap', { platform: Platform.OS });
+                  });
+                }
+                void restore();
+              }}
               disabled={restoring || Boolean(purchasingSku)}
               style={({ pressed }: { pressed: boolean }) => [styles.restoreBtn, pressed && !restoring && styles.btnPressed]}
               accessibilityRole="button"
@@ -463,6 +569,23 @@ export default function SubscribeScreen() {
             </Text>
           </View>
         </ScrollView>
+        {showExploreFirst ? (
+          <View
+            style={[
+              styles.exploreBottomBar,
+              {
+                paddingBottom: Math.max(insets.bottom, 8),
+                backgroundColor: theme.background,
+                borderTopColor: theme.border,
+              },
+            ]}
+            pointerEvents="box-none">
+            <SubscribeExploreFirstCta
+              onPress={() => void exploreAppWithoutSubscribing()}
+              disabled={Boolean(purchasingSku)}
+            />
+          </View>
+        ) : null}
       </View>
     </SafeAreaView>
   );
@@ -513,7 +636,20 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       flex: 1,
     },
     scrollContent: {
-      paddingBottom: spacing.xl,
+      flexGrow: 1,
+    },
+    webSubscribeRoot: {
+      flex: 1,
+      backgroundColor: theme.background,
+    },
+    exploreBottomBar: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      paddingTop: 4,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      alignItems: 'center',
     },
     heroBlock: {
       alignItems: 'center',

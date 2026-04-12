@@ -1,12 +1,12 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import { useAuth } from '@/src/auth/auth-context';
 import { AssigneePicker } from '@/src/components/AssigneePicker';
-import { RecurrenceIntervalEditor } from '@/src/components/RecurrenceIntervalEditor';
+import { CreateTaskFormModal, type CreateTaskFormSubmitPayload } from '@/src/components/CreateTaskFormModal';
 import { Card, Screen } from '@/src/design-system/components';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
@@ -22,12 +22,8 @@ import {
   updateTask,
   type TaskRecord,
 } from '@/src/services/tasks-api';
-import {
-  formatRecurrenceDays,
-  parseRecurrenceInterval,
-  type RecurrenceIntervalUnit,
-  type RecurrenceScope,
-} from '@/src/utils/recurrence';
+import { formatRecurrenceDays, type RecurrenceScope } from '@/src/utils/recurrence';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 type StatusFilter = 'active' | 'all' | 'pending' | 'in_progress' | 'completed';
 type PriorityFilter = 'all' | 'high' | 'medium' | 'low';
@@ -128,11 +124,20 @@ export default function TasksScreen() {
   const router = useRouter();
   const { focusTaskId } = useLocalSearchParams<{ focusTaskId?: string }>();
   const openedEditForFocusRef = useRef<string | null>(null);
+  const tasksReq = useRequestGeneration();
   const { householdId, user } = useAuth();
   const [dueFilter, setDueFilter] = useState<DueFilter>('due');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
   const [assigneeFilter, setAssigneeFilter] = useState<AssigneeFilter>('all');
+  const dueFilterRef = useRef(dueFilter);
+  const statusFilterRef = useRef(statusFilter);
+  const priorityFilterRef = useRef(priorityFilter);
+  const assigneeFilterRef = useRef(assigneeFilter);
+  dueFilterRef.current = dueFilter;
+  statusFilterRef.current = statusFilter;
+  priorityFilterRef.current = priorityFilter;
+  assigneeFilterRef.current = assigneeFilter;
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -141,18 +146,9 @@ export default function TasksScreen() {
   const [isStartingTaskId, setIsStartingTaskId] = useState<string | null>(null);
   const [detailedMembers, setDetailedMembers] = useState<HouseholdMember[]>([]);
   const [showAddModal, setShowAddModal] = useState(false);
-  const [taskTitleInput, setTaskTitleInput] = useState('');
-  const [taskDueDate, setTaskDueDate] = useState<Date>(getDefaultDueDate());
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const [showTimePicker, setShowTimePicker] = useState(false);
-  const [taskPriority, setTaskPriority] = useState<'low' | 'medium' | 'high'>('medium');
   const [isCreatingTask, setIsCreatingTask] = useState(false);
-  const [addTaskRepeats, setAddTaskRepeats] = useState(false);
-  const [addRecurrenceCountInput, setAddRecurrenceCountInput] = useState('1');
-  const [addRecurrenceUnit, setAddRecurrenceUnit] = useState<RecurrenceIntervalUnit>('weeks');
   const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [assigneeMembershipId, setAssigneeMembershipId] = useState<string | null>(null);
   const [members, setMembers] = useState<MemberOption[]>([]);
   const [isLoadingMembers, setIsLoadingMembers] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -169,6 +165,7 @@ export default function TasksScreen() {
   /** Set when opening edit so scope/recurrence UI works even if the task is not in the current list. */
   const [editingTaskIsRecurring, setEditingTaskIsRecurring] = useState(false);
   const [editingTaskRecurrenceDays, setEditingTaskRecurrenceDays] = useState<number | null>(null);
+  const [editIsPrivate, setEditIsPrivate] = useState(false);
 
   const writer = useMemo(() => {
     if (!user?.id) return false;
@@ -212,29 +209,37 @@ export default function TasksScreen() {
   const loadTasks = useCallback(
     async (opts?: { asRefresh?: boolean }) => {
       const asRefresh = opts?.asRefresh ?? false;
+      const gen = tasksReq.next();
+      const dueF = dueFilterRef.current;
+      const statusF = statusFilterRef.current;
+      const priorityF = priorityFilterRef.current;
+      const assigneeF = assigneeFilterRef.current;
       try {
         if (asRefresh) setRefreshing(true);
         else setIsLoading(true);
-        setErrorMessage(null);
+        if (tasksReq.isCurrent(gen)) {
+          setErrorMessage(null);
+        }
 
-        const skipDueParams = dueFilter === 'all' || dueFilter === 'no-date';
-        const dueRange = skipDueParams ? {} : getDueRange(dueFilter);
+        const skipDueParams = dueF === 'all' || dueF === 'no-date';
+        const dueRange = skipDueParams ? {} : getDueRange(dueF);
 
         const listOpts = {
-          priority: priorityFilter === 'all' ? undefined : priorityFilter,
+          priority: priorityF === 'all' ? undefined : priorityF,
           dueFrom: dueRange.dueFrom,
           dueTo: dueRange.dueTo,
-          mine: assigneeFilter === 'mine',
-          unassigned: assigneeFilter === 'unassigned',
+          mine: assigneeF === 'mine',
+          unassigned: assigneeF === 'unassigned',
           perPage: 100,
         };
 
         let nextTasks: TaskRecord[];
-        if (statusFilter === 'active') {
+        if (statusF === 'active') {
           const [pendingRows, progressRows] = await Promise.all([
             listTasks({ ...listOpts, status: 'pending' }),
             listTasks({ ...listOpts, status: 'in_progress' }),
           ]);
+          if (!tasksReq.isCurrent(gen)) return;
           const byId = new Map<string, TaskRecord>();
           for (const t of pendingRows) byId.set(t.id, t);
           for (const t of progressRows) byId.set(t.id, t);
@@ -242,36 +247,53 @@ export default function TasksScreen() {
         } else {
           nextTasks = await listTasks({
             ...listOpts,
-            status: statusFilter === 'all' ? undefined : statusFilter,
+            status: statusF === 'all' ? undefined : statusF,
           });
+          if (!tasksReq.isCurrent(gen)) return;
         }
 
-        if (dueFilter === 'no-date') {
+        if (dueF === 'no-date') {
           nextTasks = nextTasks.filter((task) => !task.dueAt);
         }
 
-        if (assigneeFilter === 'unassigned') {
+        if (assigneeF === 'unassigned') {
           nextTasks = nextTasks.filter((task) => !task.assignedToMembershipId);
         }
 
+        if (!tasksReq.isCurrent(gen)) return;
         setTasks(nextTasks);
         if (asRefresh && householdId) {
-          void listHouseholdMembers(householdId).then(setMembers).catch(() => {});
+          void listHouseholdMembers(householdId)
+            .then((rows) => {
+              if (tasksReq.isCurrent(gen)) setMembers(rows);
+            })
+            .catch(() => {});
         }
       } catch (error) {
+        if (!tasksReq.isCurrent(gen)) return;
         const message = error instanceof Error ? error.message : 'Failed to load tasks.';
         setErrorMessage(message);
       } finally {
-        if (asRefresh) setRefreshing(false);
-        else setIsLoading(false);
+        if (tasksReq.isCurrent(gen)) {
+          if (asRefresh) setRefreshing(false);
+          else setIsLoading(false);
+        }
       }
     },
-    [assigneeFilter, dueFilter, householdId, priorityFilter, statusFilter]
+    [householdId, tasksReq]
   );
 
-  useEffect(() => {
-    void loadTasks();
-  }, [loadTasks]);
+  const loadTasksRef = useRef(loadTasks);
+  loadTasksRef.current = loadTasks;
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadTasksRef.current();
+      return () => {
+        tasksReq.next();
+      };
+    }, [tasksReq])
+  );
 
   async function handleStartTask(task: TaskRecord) {
     if (task.status !== 'pending' || !writer || isStartingTaskId) return;
@@ -324,45 +346,18 @@ export default function TasksScreen() {
     ]);
   }
 
-  async function handleCreateTask() {
+  async function handleCreateTaskFromModal(payload: CreateTaskFormSubmitPayload) {
     if (isCreatingTask) return;
-
-    const title = taskTitleInput.trim();
-    if (!title) {
-      Alert.alert('Title required', 'Please enter a task title.');
-      return;
-    }
-
-    let recurrenceDays: number | undefined;
-    if (addTaskRepeats) {
-      const parsed = parseRecurrenceInterval(addRecurrenceCountInput, addRecurrenceUnit);
-      if (parsed == null) {
-        Alert.alert(
-          'Repeat interval',
-          'Enter a valid amount: days 1–365, weeks 1–52, or months 1–12 (each month counts as 30 days).'
-        );
-        return;
-      }
-      recurrenceDays = parsed;
-    }
-
     try {
       setIsCreatingTask(true);
       await createQuickTask({
-        title,
-        dueAt: taskDueDate.toISOString(),
-        priority: taskPriority,
-        assignedToMembershipId: assigneeMembershipId ?? undefined,
-        recurrenceDays: addTaskRepeats ? recurrenceDays : undefined,
+        title: payload.title,
+        dueAt: payload.dueAt,
+        assignedToMembershipId: payload.assignedToMembershipId,
+        recurrenceDays: payload.recurrenceDays,
+        isPrivate: payload.isPrivate,
       });
       setShowAddModal(false);
-      setTaskTitleInput('');
-      setTaskDueDate(getDefaultDueDate());
-      setTaskPriority('medium');
-      setAssigneeMembershipId(null);
-      setAddTaskRepeats(false);
-      setAddRecurrenceCountInput('1');
-      setAddRecurrenceUnit('weeks');
       await loadTasks();
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to create task.';
@@ -373,6 +368,7 @@ export default function TasksScreen() {
   }
 
   const openEditTask = useCallback((task: TaskRecord) => {
+    if (task.status === 'completed') return;
     setEditingTaskId(task.id);
     setEditTitleInput(task.title);
     setEditDescriptionInput(task.description?.trim() ?? '');
@@ -384,6 +380,7 @@ export default function TasksScreen() {
     setEditUpdateScope('this');
     setEditingTaskIsRecurring(task.isRecurring);
     setEditingTaskRecurrenceDays(task.recurrenceDays ?? null);
+    setEditIsPrivate(task.isPrivate);
     setShowEditModal(true);
   }, []);
 
@@ -398,6 +395,10 @@ export default function TasksScreen() {
       try {
         const t = await getTask(focusTaskId);
         if (cancelled) return;
+        if (t.status === 'completed') {
+          router.setParams({ focusTaskId: undefined });
+          return;
+        }
         openedEditForFocusRef.current = focusTaskId;
         openEditTask(t);
         router.setParams({ focusTaskId: undefined });
@@ -429,7 +430,8 @@ export default function TasksScreen() {
         description: desc.length ? desc : null,
         dueAt: editDueDate.toISOString(),
         priority: editPriority,
-        assignedToMembershipId: editAssigneeMembershipId,
+        assignedToMembershipId: editIsPrivate ? null : editAssigneeMembershipId,
+        isPrivate: editIsPrivate,
         ...(editingTaskIsRecurring ? { scope: editUpdateScope } : {}),
       });
       setShowEditModal(false);
@@ -447,6 +449,7 @@ export default function TasksScreen() {
 
   function requestDeleteTask(task: TaskRecord) {
     if (deletingTaskId) return;
+    if (task.status === 'completed') return;
 
     const runDelete = async (scope?: RecurrenceScope) => {
       try {
@@ -540,7 +543,8 @@ export default function TasksScreen() {
       title="Tasks"
       subtitle="Pick a due window, expand Filters when you need them, or edit a task."
       onRefresh={() => void loadTasks({ asRefresh: true })}
-      refreshing={refreshing}>
+      refreshing={refreshing}
+      safeAreaEdges={['top', 'left', 'right']}>
       <View style={styles.topBar}>
         <Pressable
           onPress={() => void loadTasks({ asRefresh: true })}
@@ -549,20 +553,7 @@ export default function TasksScreen() {
           accessibilityLabel="Refresh tasks">
           <MaterialIcons name="refresh" size={20} color={theme.textSecondary} />
         </Pressable>
-        <Pressable
-          onPress={() => {
-            setTaskTitleInput('');
-            setTaskDueDate(getDefaultDueDate());
-            setTaskPriority('medium');
-            setAssigneeMembershipId(null);
-            setAddTaskRepeats(false);
-            setAddRecurrenceCountInput('1');
-            setAddRecurrenceUnit('weeks');
-            setShowDatePicker(false);
-            setShowTimePicker(false);
-            setShowAddModal(true);
-          }}
-          style={styles.addTaskBtn}>
+        <Pressable onPress={() => setShowAddModal(true)} style={styles.addTaskBtn}>
           <MaterialIcons name="add" size={18} color="#111827" />
           <Text style={styles.addTaskBtnText}>New task</Text>
         </Pressable>
@@ -581,7 +572,11 @@ export default function TasksScreen() {
         {DUE_OPTIONS.map((opt) => (
           <Pressable
             key={opt.key}
-            onPress={() => setDueFilter(opt.key)}
+            onPress={() => {
+              dueFilterRef.current = opt.key;
+              setDueFilter(opt.key);
+              void loadTasksRef.current();
+            }}
             style={[styles.dueChip, dueFilter === opt.key && styles.dueChipActive]}>
             <Text style={[styles.dueChipText, dueFilter === opt.key && styles.dueChipTextActive]}>{opt.label}</Text>
           </Pressable>
@@ -620,7 +615,11 @@ export default function TasksScreen() {
             ).map(([key, label]) => (
               <Pressable
                 key={key}
-                onPress={() => setStatusFilter(key)}
+                onPress={() => {
+                  statusFilterRef.current = key;
+                  setStatusFilter(key);
+                  void loadTasksRef.current();
+                }}
                 style={[styles.smallChip, statusFilter === key && styles.smallChipActive]}>
                 <Text style={[styles.smallChipText, statusFilter === key && styles.smallChipTextActive]}>{label}</Text>
               </Pressable>
@@ -631,7 +630,11 @@ export default function TasksScreen() {
             {(['all', 'high', 'medium', 'low'] as const).map((p) => (
               <Pressable
                 key={p}
-                onPress={() => setPriorityFilter(p)}
+                onPress={() => {
+                  priorityFilterRef.current = p;
+                  setPriorityFilter(p);
+                  void loadTasksRef.current();
+                }}
                 style={[styles.smallChip, priorityFilter === p && styles.smallChipActive]}>
                 <Text style={[styles.smallChipText, priorityFilter === p && styles.smallChipTextActive]}>
                   {p === 'all' ? 'All' : p}
@@ -650,7 +653,11 @@ export default function TasksScreen() {
             ).map(([key, label]) => (
               <Pressable
                 key={key}
-                onPress={() => setAssigneeFilter(key)}
+                onPress={() => {
+                  assigneeFilterRef.current = key;
+                  setAssigneeFilter(key);
+                  void loadTasksRef.current();
+                }}
                 style={[styles.smallChip, assigneeFilter === key && styles.smallChipActive]}>
                 <Text style={[styles.smallChipText, assigneeFilter === key && styles.smallChipTextActive]}>{label}</Text>
               </Pressable>
@@ -722,36 +729,50 @@ export default function TasksScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`View task: ${task.title}`}>
                   <View style={styles.textWrap}>
-                    <View style={styles.titleRow}>
-                      <Text numberOfLines={2} style={[styles.title, task.status === 'completed' && styles.completedTitle]}>
-                        {task.title}
-                      </Text>
-                      <View
-                        style={[
-                          styles.statusPill,
-                          task.status === 'in_progress' && styles.statusPillProgress,
-                          task.status === 'completed' && styles.statusPillDone,
-                        ]}>
+                    <View style={styles.titleBlock}>
+                      <View style={styles.titleLockRow}>
+                        {task.isPrivate ? (
+                          <MaterialIcons
+                            name="lock-outline"
+                            size={15}
+                            color={theme.textSecondary}
+                            style={styles.privateTaskIcon}
+                          />
+                        ) : null}
                         <Text
-                          style={[
-                            styles.statusPillText,
-                            task.status === 'in_progress' && styles.statusPillTextProgress,
-                            task.status === 'completed' && styles.statusPillTextDone,
-                          ]}>
-                          {task.status === 'in_progress'
-                            ? 'In progress'
-                            : task.status === 'completed'
-                              ? 'Done'
-                              : 'Pending'}
+                          numberOfLines={2}
+                          style={[styles.title, task.status === 'completed' && styles.completedTitle]}>
+                          {task.title}
                         </Text>
                       </View>
-                      {overdue ? (
-                        <View style={styles.overdueBadge}>
-                          <Text style={styles.overdueBadgeText}>
-                            {task.overdueDays === 1 ? '1d overdue' : `${task.overdueDays}d overdue`}
+                      <View style={styles.titleBadgeRow}>
+                        <View
+                          style={[
+                            styles.statusPill,
+                            task.status === 'in_progress' && styles.statusPillProgress,
+                            task.status === 'completed' && styles.statusPillDone,
+                          ]}>
+                          <Text
+                            style={[
+                              styles.statusPillText,
+                              task.status === 'in_progress' && styles.statusPillTextProgress,
+                              task.status === 'completed' && styles.statusPillTextDone,
+                            ]}>
+                            {task.status === 'in_progress'
+                              ? 'In progress'
+                              : task.status === 'completed'
+                                ? 'Done'
+                                : 'Pending'}
                           </Text>
                         </View>
-                      ) : null}
+                        {overdue ? (
+                          <View style={styles.overdueBadge}>
+                            <Text style={styles.overdueBadgeText}>
+                              {task.overdueDays === 1 ? '1d overdue' : `${task.overdueDays}d overdue`}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
                     </View>
                     <Text style={styles.meta}>
                       {task.dueAt
@@ -801,140 +822,46 @@ export default function TasksScreen() {
                     />
                   </Pressable>
                 ) : null}
-                <Pressable
-                  hitSlop={8}
-                  onPress={() => openEditTask(task)}
-                  style={styles.rowIconBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel="Edit task">
-                  <MaterialIcons name="edit" size={18} color={theme.textSecondary} />
-                </Pressable>
-                <Pressable
-                  hitSlop={8}
-                  onPress={() => requestDeleteTask(task)}
-                  style={styles.rowIconBtn}
-                  disabled={deletingTaskId === task.id}
-                  accessibilityRole="button"
-                  accessibilityLabel="Delete task">
-                  <MaterialIcons
-                    name={deletingTaskId === task.id ? 'hourglass-empty' : 'delete-outline'}
-                    size={18}
-                    color={theme.danger}
-                  />
-                </Pressable>
+                {task.status !== 'completed' ? (
+                  <Pressable
+                    hitSlop={8}
+                    onPress={() => openEditTask(task)}
+                    style={styles.rowIconBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Edit task">
+                    <MaterialIcons name="edit" size={18} color={theme.textSecondary} />
+                  </Pressable>
+                ) : null}
+                {task.status !== 'completed' ? (
+                  <Pressable
+                    hitSlop={8}
+                    onPress={() => requestDeleteTask(task)}
+                    style={styles.rowIconBtn}
+                    disabled={deletingTaskId === task.id}
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete task">
+                    <MaterialIcons
+                      name={deletingTaskId === task.id ? 'hourglass-empty' : 'delete-outline'}
+                      size={18}
+                      color={theme.danger}
+                    />
+                  </Pressable>
+                ) : null}
               </View>
             </Card>
           );
         })}
       </View>
 
-      <Modal animationType="fade" transparent visible={showAddModal} onRequestClose={() => setShowAddModal(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={Keyboard.dismiss}>
-          <Pressable style={styles.modalCard} onPress={Keyboard.dismiss}>
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.modalScrollContent}>
-              <Text style={styles.modalTitle}>Add Task</Text>
-              <TextInput
-                autoFocus
-                multiline
-                onChangeText={setTaskTitleInput}
-                placeholder="Enter task title"
-                placeholderTextColor="#6F7B9A"
-                style={styles.modalTextArea}
-                textAlignVertical="top"
-                value={taskTitleInput}
-              />
-              <Text style={styles.fieldLabel}>Due Date</Text>
-              <View style={styles.dueRow}>
-                <Pressable onPress={() => setShowDatePicker(true)} style={styles.dueBtn}>
-                  <MaterialIcons name="calendar-today" size={14} color="#CBD5E1" />
-                  <Text style={styles.dueBtnText}>{formatDueDateLabel(taskDueDate)}</Text>
-                </Pressable>
-                <Pressable onPress={() => setShowTimePicker(true)} style={styles.dueBtn}>
-                  <MaterialIcons name="schedule" size={14} color="#CBD5E1" />
-                  <Text style={styles.dueBtnText}>{formatDueTimeLabel(taskDueDate)}</Text>
-                </Pressable>
-              </View>
-              {showDatePicker ? (
-                <DateTimePicker
-                  value={taskDueDate}
-                  mode="date"
-                  display="default"
-                  onChange={(_event: DateTimePickerEvent, selectedDate?: Date) => {
-                    setShowDatePicker(false);
-                    if (!selectedDate) return;
-                    const updated = new Date(taskDueDate);
-                    updated.setFullYear(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate());
-                    setTaskDueDate(updated);
-                  }}
-                />
-              ) : null}
-              {showTimePicker ? (
-                <DateTimePicker
-                  value={taskDueDate}
-                  mode="time"
-                  display="default"
-                  onChange={(_event: DateTimePickerEvent, selectedTime?: Date) => {
-                    setShowTimePicker(false);
-                    if (!selectedTime) return;
-                    const updated = new Date(taskDueDate);
-                    updated.setHours(selectedTime.getHours(), selectedTime.getMinutes(), 0, 0);
-                    setTaskDueDate(updated);
-                  }}
-                />
-              ) : null}
-              <Text style={styles.fieldLabel}>Priority</Text>
-              <View style={styles.pillRow}>
-                {(['low', 'medium', 'high'] as const).map((level) => (
-                  <Pressable
-                    key={level}
-                    onPress={() => setTaskPriority(level)}
-                    style={[styles.pill, taskPriority === level && styles.pillActive]}>
-                    <Text style={[styles.pillText, taskPriority === level && styles.pillTextActive]}>{level}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              <AssigneePicker
-                label="Assign to"
-                members={members}
-                selectedMembershipId={assigneeMembershipId}
-                onSelect={setAssigneeMembershipId}
-                isLoading={isLoadingMembers}
-              />
-              <View style={styles.shareRow}>
-                <View style={styles.shareRowText}>
-                  <Text style={styles.fieldLabel}>Repeat</Text>
-                  <Text style={styles.shareHint}>Choose how often this task comes back.</Text>
-                </View>
-                <Switch
-                  value={addTaskRepeats}
-                  onValueChange={setAddTaskRepeats}
-                  trackColor={{ false: '#374151', true: '#854d0e' }}
-                  thumbColor={addTaskRepeats ? '#FCD34D' : '#9CA3AF'}
-                />
-              </View>
-              {addTaskRepeats ? (
-                <RecurrenceIntervalEditor
-                  countInput={addRecurrenceCountInput}
-                  onChangeCount={setAddRecurrenceCountInput}
-                  unit={addRecurrenceUnit}
-                  onChangeUnit={setAddRecurrenceUnit}
-                />
-              ) : null}
-              <View style={styles.modalActions}>
-                <Pressable onPress={() => setShowAddModal(false)} style={styles.modalCancelBtn}>
-                  <Text style={styles.modalCancelText}>Cancel</Text>
-                </Pressable>
-                <Pressable onPress={() => void handleCreateTask()} style={styles.modalAddBtn}>
-                  <Text style={styles.modalAddText}>{isCreatingTask ? 'Adding...' : 'Add Task'}</Text>
-                </Pressable>
-              </View>
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <CreateTaskFormModal
+        visible={showAddModal}
+        onRequestClose={() => setShowAddModal(false)}
+        members={members}
+        isLoadingMembers={isLoadingMembers}
+        isSubmitting={isCreatingTask}
+        allowEmptyTitle={false}
+        onSubmit={handleCreateTaskFromModal}
+      />
 
       <Modal
         animationType="fade"
@@ -1023,13 +950,34 @@ export default function TasksScreen() {
                   </Pressable>
                 ))}
               </View>
-              <AssigneePicker
-                label="Assign to"
-                members={members}
-                selectedMembershipId={editAssigneeMembershipId}
-                onSelect={setEditAssigneeMembershipId}
-                isLoading={isLoadingMembers}
-              />
+              <View style={styles.shareRow}>
+                <View style={styles.shareRowText}>
+                  <Text style={styles.fieldLabel}>Private</Text>
+                  <Text style={styles.shareHint}>Only you see this task. Turning it off restores normal sharing.</Text>
+                </View>
+                <Switch
+                  value={editIsPrivate}
+                  onValueChange={(v: boolean) => {
+                    setEditIsPrivate(v);
+                    if (v) setEditAssigneeMembershipId(null);
+                  }}
+                  trackColor={{ false: '#374151', true: '#854d0e' }}
+                  thumbColor={editIsPrivate ? '#FCD34D' : '#9CA3AF'}
+                />
+              </View>
+              {!editIsPrivate ? (
+                <AssigneePicker
+                  label="Assign to"
+                  members={members}
+                  selectedMembershipId={editAssigneeMembershipId}
+                  onSelect={setEditAssigneeMembershipId}
+                  isLoading={isLoadingMembers}
+                />
+              ) : (
+                <Text style={styles.fieldHint}>
+                  Assignee is set automatically for private tasks (you).
+                </Text>
+              )}
               {editingTaskIsRecurring ? (
                 <>
                   <Text style={styles.fieldLabel}>Recurrence</Text>
@@ -1263,18 +1211,32 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       flex: 1,
       minWidth: 0,
     },
-    titleRow: {
+    /** Title on its own row; badges below — avoids Text drawing over pills in a shared flex row. */
+    titleBlock: {
+      gap: 6,
+    },
+    titleLockRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      gap: 8,
+      gap: 6,
+      minWidth: 0,
+    },
+    titleBadgeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
       flexWrap: 'wrap',
+      gap: 8,
+    },
+    privateTaskIcon: {
+      marginTop: 2,
     },
     title: {
       color: theme.textPrimary,
       fontSize: 15,
       fontWeight: '700',
       flex: 1,
-      minWidth: 120,
+      flexShrink: 1,
+      minWidth: 0,
     },
     completedTitle: {
       textDecorationLine: 'line-through',
@@ -1406,6 +1368,12 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       fontSize: 11,
       marginTop: 2,
       lineHeight: 15,
+    },
+    fieldHint: {
+      color: theme.textSecondary,
+      fontSize: 12,
+      lineHeight: 17,
+      marginTop: 4,
     },
     editRecurrenceHint: {
       color: theme.textSecondary,

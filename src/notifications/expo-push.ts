@@ -3,18 +3,14 @@ import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { Alert, Platform } from 'react-native';
 
+import {
+  NOTIFICATION_PERMISSION_MESSAGE,
+  NOTIFICATION_PERMISSION_TITLE,
+} from '@/src/notifications/notification-permission-copy';
+
 let handlerConfigured = false;
 
-/** Shown in the pre-prompt before the system notification permission sheet (iOS / Android). */
-export const NOTIFICATION_PERMISSION_TITLE = 'Stay on top of your household';
-
-/** Matches App Review expectations: spell out what we notify about. */
-export const NOTIFICATION_PERMISSION_MESSAGE =
-  'Garaa can notify you about:\n\n' +
-  '• Appointments — reminders before events and important updates\n' +
-  '• Tasks — when task status changes (for example started or completed)\n' +
-  '• Daily summaries — morning and evening briefings for your home\n\n' +
-  'We also use the app icon badge for unread counts when you allow it. You can change this anytime in Settings.';
+export { NOTIFICATION_PERMISSION_TITLE, NOTIFICATION_PERMISSION_MESSAGE };
 
 export function ensurePushNotificationHandler(): void {
   if (handlerConfigured) return;
@@ -40,22 +36,27 @@ export async function ensureAndroidPushChannel(): Promise<void> {
   });
 }
 
-function confirmNotificationPermissionPrePrompt(): Promise<boolean> {
+function confirmNotificationPermissionAlert(): Promise<boolean> {
   return new Promise((resolve) => {
-    const finish = (v: boolean) => {
-      resolve(v);
-    };
     Alert.alert(NOTIFICATION_PERMISSION_TITLE, NOTIFICATION_PERMISSION_MESSAGE, [
-      { text: 'Not now', style: 'cancel', onPress: () => finish(false) },
-      { text: 'Continue', onPress: () => finish(true) },
+      { text: 'Not now', style: 'cancel', onPress: () => resolve(false) },
+      { text: 'Continue', onPress: () => resolve(true) },
     ]);
   });
 }
 
+export type GetExpoPushTokenOptions = {
+  /**
+   * Shown before `requestPermissionsAsync` when prompting is needed.
+   * Prefer the themed modal from `PushTokenSync`; Alert fallback is used if omitted.
+   */
+  confirmPrePrompt?: () => Promise<boolean>;
+};
+
 /**
  * Requests permission (when needed) and returns an `ExponentPushToken[…]` string, or null on web / simulator / denied.
  */
-export async function getExpoPushTokenOrNull(): Promise<string | null> {
+export async function getExpoPushTokenOrNull(options?: GetExpoPushTokenOptions): Promise<string | null> {
   if (Platform.OS === 'web') return null;
   if (!Device.isDevice) return null;
 
@@ -65,7 +66,8 @@ export async function getExpoPushTokenOrNull(): Promise<string | null> {
     if (!existing.canAskAgain) {
       return null;
     }
-    const ok = await confirmNotificationPermissionPrePrompt();
+    const confirm = options?.confirmPrePrompt ?? confirmNotificationPermissionAlert;
+    const ok = await confirm();
     if (!ok) return null;
     const requested = await Notifications.requestPermissionsAsync({
       ios: {

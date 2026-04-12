@@ -1,5 +1,5 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -16,6 +16,7 @@ import { useAuth } from '@/src/auth/auth-context';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
 import { listLinkups, type LinkupRecord, type LinkupStatus } from '@/src/services/linkups-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 const STATUS_FILTERS: { key: LinkupStatus | 'all'; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -64,28 +65,42 @@ export default function LinkupsListScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const listReq = useRequestGeneration();
+
   const load = useCallback(async () => {
     if (!householdId) return;
+    const gen = listReq.next();
     setLoading(true);
     try {
+      const f = filterRef.current;
       const { linkups: rows } = await listLinkups({
-        ...(filter === 'all' ? {} : { status: filter }),
+        ...(f === 'all' ? {} : { status: f }),
         perPage: 100,
       });
+      if (!listReq.isCurrent(gen)) return;
       setLinkups(rows);
     } catch (e) {
-      Alert.alert('Linkups', e instanceof Error ? e.message : 'Could not load linkups.');
-      setLinkups([]);
+      if (listReq.isCurrent(gen)) {
+        Alert.alert('Linkups', e instanceof Error ? e.message : 'Could not load linkups.');
+        setLinkups([]);
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (listReq.isCurrent(gen)) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [householdId, filter]);
+  }, [householdId, listReq]);
+
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   useFocusEffect(
     useCallback(() => {
-      void load();
-    }, [load])
+      void loadRef.current();
+    }, [])
   );
 
   const otherHouseholdName = useMemo(
@@ -133,7 +148,11 @@ export default function LinkupsListScreen() {
           {STATUS_FILTERS.map((f) => (
             <Pressable
               key={f.key}
-              onPress={() => setFilter(f.key)}
+              onPress={() => {
+                filterRef.current = f.key;
+                setFilter(f.key);
+                void load();
+              }}
               style={[styles.filterChip, filter === f.key && styles.filterChipActive]}
               accessibilityRole="button"
               accessibilityState={{ selected: filter === f.key }}>

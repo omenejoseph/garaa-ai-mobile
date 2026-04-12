@@ -115,6 +115,37 @@ item:
       '404':
         $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
 
+cancel:
+  post:
+    tags: [Appointments]
+    summary: Cancel appointment
+    operationId: cancelAppointment
+    description: |
+      Marks the appointment as cancelled. Unlike delete, the appointment remains
+      visible for history and the AI agent can reference it. Unsent reminders are
+      cleared. External (synced) appointments cannot be cancelled.
+    parameters:
+      - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
+      - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+      - in: query
+        name: scope
+        description: "For recurring appointments: `this` (default), `this_and_future`, or `all`"
+        schema:
+          type: string
+          enum: [this, this_and_future, all]
+          default: this
+    responses:
+      '200':
+        description: Appointment cancelled
+        content:
+          application/json:
+            schema:
+              $ref: '../household-ai-v1.yaml#/components/schemas/AppointmentResponse'
+      '404':
+        $ref: '../household-ai-v1.yaml#/components/responses/NotFoundError'
+      '409':
+        description: Appointment is external or already cancelled
+
 appointment-tasks:
   get:
     tags: [Appointments]
@@ -737,10 +768,20 @@ reminder-settings:
     operationId: deleteAppointmentReminderSettings
     description: |
       Removes the per-appointment reminder override, causing the user to fall
-      back to their global default reminder intervals.
+      back to their global default reminder intervals. Pass `scope=all` or
+      `scope=this_and_future` to clear overrides across the appointment's
+      series (native recurring or synced calendar group).
     parameters:
       - $ref: '../household-ai-v1.yaml#/components/parameters/HouseholdIdHeader'
       - $ref: '../household-ai-v1.yaml#/components/parameters/AppointmentId'
+      - in: query
+        name: scope
+        required: false
+        schema:
+          type: string
+          enum: [this, this_and_future, all]
+          default: this
+        description: Series propagation scope.
     responses:
       '204':
         description: Override removed

@@ -9,6 +9,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type ComponentType,
 } from 'react';
@@ -39,6 +40,7 @@ import WebView from 'react-native-webview';
 
 import { useAuth } from '@/src/auth/auth-context';
 import { useAppTheme } from '@/src/design-system/theme';
+import { navigateBackOrReplace } from '@/src/navigation/navigate-back-or-replace';
 import { radius, spacing } from '@/src/design-system/tokens';
 import {
   createDocument,
@@ -48,6 +50,7 @@ import {
   listDocuments,
 } from '@/src/services/documents-api';
 import { createUploadUrl, uploadFileToPresignedUrl } from '@/src/services/storage-api';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 const PER_PAGE = 20;
 
@@ -122,12 +125,8 @@ export default function DocumentsScreen() {
   const navigation = useNavigation();
 
   const leaveDocuments = useCallback(() => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-    router.replace('/(tabs)/menu');
-  }, [router]);
+    navigateBackOrReplace(router, { navigation, fallback: '/(tabs)/menu' });
+  }, [router, navigation]);
 
   const applyDocumentsHeader = useCallback(() => {
     navigation.setOptions({
@@ -168,6 +167,7 @@ export default function DocumentsScreen() {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const hasMore = documents.length < total;
+  const listReq = useRequestGeneration();
 
   const closeDocumentPreview = useCallback(() => {
     setDocumentPreview(null);
@@ -188,10 +188,14 @@ export default function DocumentsScreen() {
   const fetchPage = useCallback(
     async (pageNum: number, mode: 'replace' | 'append') => {
       if (!householdId) return;
+      const gen = listReq.next();
       if (mode === 'append') setIsLoadingMore(true);
-      setListError(null);
+      if (listReq.isCurrent(gen)) {
+        setListError(null);
+      }
       try {
         const { documents: rows, meta } = await listDocuments({ page: pageNum, perPage: PER_PAGE });
+        if (!listReq.isCurrent(gen)) return;
         setTotal(meta.total);
         setPage(pageNum);
         if (mode === 'replace') {
@@ -200,15 +204,18 @@ export default function DocumentsScreen() {
           setDocuments((prev) => [...prev, ...rows]);
         }
       } catch (e) {
+        if (!listReq.isCurrent(gen)) return;
         setListError(e instanceof Error ? e.message : 'Could not load documents.');
         if (mode === 'replace') setDocuments([]);
       } finally {
-        setIsLoading(false);
-        setIsRefreshing(false);
-        setIsLoadingMore(false);
+        if (listReq.isCurrent(gen)) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+          setIsLoadingMore(false);
+        }
       }
     },
-    [householdId]
+    [householdId, listReq]
   );
 
   useFocusEffect(

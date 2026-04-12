@@ -1,7 +1,7 @@
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,7 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '@/src/auth/auth-context';
 import { useAppTheme } from '@/src/design-system/theme';
 import { radius, spacing } from '@/src/design-system/tokens';
-import { listConnections, type HouseholdConnectionRecord } from '@/src/services/connections-api';
+import { useAcceptedConnectionsPaginated } from '@/src/hooks/use-accepted-connections-paginated';
 import { createLinkup } from '@/src/services/linkups-api';
 
 type ProposedRow = {
@@ -53,8 +53,6 @@ export default function CreateLinkupScreen() {
   const styles = makeStyles(theme);
   const router = useRouter();
   const { householdId } = useAuth();
-  const [connections, setConnections] = useState<HouseholdConnectionRecord[]>([]);
-  const [loadingConn, setLoadingConn] = useState(true);
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -82,51 +80,32 @@ export default function CreateLinkupScreen() {
     field: 'date' | 'start' | 'end';
   } | null>(null);
 
-  useEffect(() => {
-    if (!householdId) {
-      setConnections([]);
-      setSelectedConnectionId(null);
-      setLoadingConn(false);
-      return;
-    }
-    let cancelled = false;
-    (async () => {
-      setLoadingConn(true);
-      try {
-        const { connections: c } = await listConnections(householdId, { perPage: 100 });
-        // This endpoint is accepted-only per API — use rows as-is. Filtering `status === 'accepted'`
-        // breaks when the payload omits status (mapper defaults to 'pending') and disables Propose forever.
-        if (!cancelled) {
-          setConnections(c);
-          if (c.length === 0) {
-            setSelectedConnectionId(null);
-          } else {
-            // Default to first household so "Propose" isn’t stuck disabled when users skip tapping a row.
-            setSelectedConnectionId((prev) =>
-              prev && c.some((x) => x.id === prev) ? prev : (c[0]?.id ?? null)
-            );
-          }
-        }
-      } catch (e) {
-        if (!cancelled) {
-          Alert.alert('Connections', e instanceof Error ? e.message : 'Could not load.');
-          setConnections([]);
-          setSelectedConnectionId(null);
-        }
-      } finally {
-        if (!cancelled) setLoadingConn(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [householdId]);
+  const {
+    items: connections,
+    searchInput: connSearch,
+    setSearchInput: setConnSearch,
+    loading: connLoading,
+    loadingMore: connLoadingMore,
+    total: connTotal,
+    hasMore: connHasMore,
+    loadMore: loadMoreConnections,
+  } = useAcceptedConnectionsPaginated(householdId ?? null, { enabled: Boolean(householdId) });
 
   useEffect(() => {
-    if (!loadingConn && connections.length === 0) {
+    if (connections.length === 0) {
+      setSelectedConnectionId(null);
+      return;
+    }
+    setSelectedConnectionId((prev) =>
+      prev && connections.some((x) => x.id === prev) ? prev : (connections[0]?.id ?? null)
+    );
+  }, [connections]);
+
+  useEffect(() => {
+    if (!connLoading && connections.length === 0) {
       setPicker(null);
     }
-  }, [loadingConn, connections.length]);
+  }, [connLoading, connections.length]);
 
   const addRow = useCallback(() => {
     const today = new Date();
@@ -189,15 +168,15 @@ export default function CreateLinkupScreen() {
     }
   }
 
-  const hasConnections = !loadingConn && connections.length > 0;
+  const hasConnections = !connLoading && connTotal > 0;
 
   return (
     <SafeAreaView style={styles.safe} edges={['bottom']}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.section}>Connected household</Text>
-        {loadingConn ? (
+        {connLoading && connections.length === 0 ? (
           <ActivityIndicator color={theme.brand} />
-        ) : connections.length === 0 ? (
+        ) : connTotal === 0 ? (
           <View style={styles.noConnCard}>
             <MaterialIcons name="groups" size={40} color={theme.brand} style={styles.noConnIcon} />
             <Text style={styles.noConnTitle}>Connect a household first</Text>
@@ -211,24 +190,50 @@ export default function CreateLinkupScreen() {
             </Pressable>
           </View>
         ) : (
-          connections.map((c) => (
-            <Pressable
-              key={c.id}
-              onPress={() => setSelectedConnectionId(c.id)}
-              style={[styles.connRow, selectedConnectionId === c.id && styles.connRowActive]}>
-              <MaterialIcons
-                name={selectedConnectionId === c.id ? 'radio-button-checked' : 'radio-button-off'}
-                size={22}
-                color={selectedConnectionId === c.id ? theme.brand : theme.textSecondary}
+          <>
+            <View style={styles.searchRow}>
+              <MaterialIcons name="search" size={20} color={theme.textSecondary} />
+              <TextInput
+                value={connSearch}
+                onChangeText={setConnSearch}
+                placeholder="Search by name or username"
+                placeholderTextColor={theme.textSecondary}
+                style={styles.searchInput}
+                autoCapitalize="none"
+                autoCorrect={false}
               />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.connName}>{c.connectedHousehold.name}</Text>
-                {c.connectedHousehold.username ? (
-                  <Text style={styles.connUser}>@{c.connectedHousehold.username}</Text>
-                ) : null}
-              </View>
-            </Pressable>
-          ))
+            </View>
+            {connections.map((c) => (
+              <Pressable
+                key={c.id}
+                onPress={() => setSelectedConnectionId(c.id)}
+                style={[styles.connRow, selectedConnectionId === c.id && styles.connRowActive]}>
+                <MaterialIcons
+                  name={selectedConnectionId === c.id ? 'radio-button-checked' : 'radio-button-off'}
+                  size={22}
+                  color={selectedConnectionId === c.id ? theme.brand : theme.textSecondary}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.connName}>{c.connectedHousehold.name}</Text>
+                  {c.connectedHousehold.username ? (
+                    <Text style={styles.connUser}>@{c.connectedHousehold.username}</Text>
+                  ) : null}
+                </View>
+              </Pressable>
+            ))}
+            {connHasMore ? (
+              <Pressable
+                onPress={() => void loadMoreConnections()}
+                disabled={connLoadingMore}
+                style={[styles.loadMoreBtn, connLoadingMore && styles.loadMoreBtnDisabled]}>
+                {connLoadingMore ? (
+                  <ActivityIndicator color={theme.brand} />
+                ) : (
+                  <Text style={styles.loadMoreText}>Load more connections</Text>
+                )}
+              </Pressable>
+            ) : null}
+          </>
         )}
 
         {hasConnections ? (
@@ -361,8 +366,8 @@ export default function CreateLinkupScreen() {
         {hasConnections ? (
           <Pressable
             onPress={() => void onSubmit()}
-            disabled={submitting || loadingConn}
-            style={[styles.submitBtn, (submitting || loadingConn) && styles.submitBtnDisabled]}>
+            disabled={submitting || connLoading}
+            style={[styles.submitBtn, (submitting || connLoading) && styles.submitBtnDisabled]}>
             <Text style={styles.submitBtnText}>{submitting ? 'Sending…' : 'Propose linkup'}</Text>
           </Pressable>
         ) : null}
@@ -422,6 +427,23 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       alignSelf: 'stretch',
     },
     noConnCtaText: { color: '#111827', fontWeight: '800', fontSize: 15 },
+    searchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 10,
+      backgroundColor: theme.surface,
+    },
+    searchInput: {
+      flex: 1,
+      color: theme.textPrimary,
+      fontSize: 15,
+      paddingVertical: 0,
+    },
     input: {
       borderWidth: 1,
       borderColor: theme.border,
@@ -433,6 +455,14 @@ const makeStyles = (theme: ReturnType<typeof useAppTheme>) =>
       fontSize: 15,
     },
     notesInput: { minHeight: 88, textAlignVertical: 'top' },
+    loadMoreBtn: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: spacing.sm,
+      marginTop: spacing.xs,
+    },
+    loadMoreBtnDisabled: { opacity: 0.7 },
+    loadMoreText: { color: theme.brand, fontWeight: '700', fontSize: 14 },
     connRow: {
       flexDirection: 'row',
       alignItems: 'center',

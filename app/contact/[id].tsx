@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -29,6 +29,8 @@ import {
   reachOutToApiDays,
   type ReachFrequencyUnit,
 } from '@/src/utils/reach-out-frequency';
+import { navigateBackOrReplace } from '@/src/navigation/navigate-back-or-replace';
+import { useRequestGeneration } from '@/src/utils/request-generation';
 
 export default function ContactDetailScreen() {
   const theme = useAppTheme();
@@ -51,6 +53,10 @@ export default function ContactDetailScreen() {
   const [freqUnit, setFreqUnit] = useState<ReachFrequencyUnit>('weeks');
   const [saving, setSaving] = useState(false);
 
+  const contactIdRef = useRef(id);
+  contactIdRef.current = id;
+  const detailReq = useRequestGeneration();
+
   useFocusEffect(
     useCallback(() => {
       if (isNew) {
@@ -58,14 +64,15 @@ export default function ContactDetailScreen() {
         navigation.setOptions({ title: 'New contact' });
         return;
       }
-      let cancelled = false;
+      const targetId = id;
+      const gen = detailReq.next();
       navigation.setOptions({ title: 'Contact' });
-      (async () => {
+      void (async () => {
         setLoading(true);
         setLoadError(null);
         try {
-          const c = await getContact(id, { householdId: householdId ?? null });
-          if (cancelled) return;
+          const c = await getContact(targetId, { householdId: householdId ?? null });
+          if (!detailReq.isCurrent(gen) || contactIdRef.current !== targetId) return;
           setName(c.name);
           setPhone(c.phone ?? '');
           setEmail(c.email ?? '');
@@ -79,15 +86,16 @@ export default function ContactDetailScreen() {
             setFreqUnit('weeks');
           }
         } catch (e) {
-          if (!cancelled) setLoadError(e instanceof Error ? e.message : 'Could not load contact.');
+          if (detailReq.isCurrent(gen) && contactIdRef.current === targetId) {
+            setLoadError(e instanceof Error ? e.message : 'Could not load contact.');
+          }
         } finally {
-          if (!cancelled) setLoading(false);
+          if (detailReq.isCurrent(gen) && contactIdRef.current === targetId) {
+            setLoading(false);
+          }
         }
       })();
-      return () => {
-        cancelled = true;
-      };
-    }, [id, isNew, householdId, navigation])
+    }, [id, isNew, householdId, navigation, detailReq])
   );
 
   const parseReachOutDays = (): number | null => {
@@ -132,7 +140,12 @@ export default function ContactDetailScreen() {
           },
           { householdId: householdId ?? null }
         );
-        Alert.alert('Saved', 'Contact was created.', [{ text: 'OK', onPress: () => router.back() }]);
+        Alert.alert('Saved', 'Contact was created.', [
+          {
+            text: 'OK',
+            onPress: () => navigateBackOrReplace(router, { navigation, fallback: '/contacts' }),
+          },
+        ]);
       } else {
         await updateContact(
           id,
@@ -165,7 +178,7 @@ export default function ContactDetailScreen() {
           void (async () => {
             try {
               await deleteContact(id, { householdId: householdId ?? null });
-              router.back();
+              navigateBackOrReplace(router, { navigation, fallback: '/contacts' });
             } catch (e) {
               Alert.alert('Delete failed', e instanceof Error ? e.message : 'Try again.');
             }
